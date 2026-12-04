@@ -4,7 +4,7 @@ High-frequency Mandarin Chinese learning studio built around the Wiktionary Mand
 
 ## Live Site
 
-- **App URL**: https://hanziflow-1000.web.app
+- **App URL**: https://hanziflow-studio-ds26.web.app
 
 ## Features
 
@@ -24,7 +24,7 @@ npx serve .
 
 ## Deploying to Firebase
 
-Deploy Hosting (`hanziflow-1000`), Firestore rules/indexes (`hanziflow`), and Auth config directly from this folder:
+Deploy Hosting (`hanziflow-studio-ds26`), Firestore rules/indexes (`hanziflow`), and Auth config directly from this folder:
 
 ```bash
 npx -y firebase-tools@latest deploy --only hosting,firestore,auth

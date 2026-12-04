@@ -1,10 +1,14 @@
 {
   "hosting": {
-    "site": "hanziflow-1000",
+    "site": "hanziflow-studio-ds26",
     "public": ".",
     "ignore": [
       "firebase.json",
       "**/.*",
+      "**/.*/**",
+      ".git/**",
+      ".firebase/**",
+      ".hallmark/**",
       "**/node_modules/**",
       "firestore.rules",
       "firestore.indexes.json",
@@ -18,10 +22,8 @@
         "oAuthBrandDisplayName": "HanziFlow 1000",
         "supportEmail": "sutejodaven@gmail.com",
         "authorizedRedirectUris": [
-          "https://boya-chinese-tones-ds26.firebaseapp.com/__/auth/handler",
-          "https://boya-chinese-tones-ds26.web.app/__/auth/handler",
-          "https://hanziflow-1000.web.app/__/auth/handler",
-          "https://hanziflow-1000.firebaseapp.com/__/auth/handler",
+          "https://hanziflow-studio-ds26.firebaseapp.com/__/auth/handler",
+          "https://hanziflow-studio-ds26.web.app/__/auth/handler",
           "http://localhost:5000"
         ]
       }

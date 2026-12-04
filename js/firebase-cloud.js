@@ -3,14 +3,14 @@
   'use strict';
 
   const FIREBASE_CONFIG = {
-    projectId: 'boya-chinese-tones-ds26',
-    appId: '1:693781446139:web:925ce41327996e2b621f5e',
-    storageBucket: 'boya-chinese-tones-ds26.firebasestorage.app',
-    apiKey: 'AIzaSyB_EZozAXJE9BvuKp2YJ_il--_NdFuouKw',
-    authDomain: (typeof window !== 'undefined' && window.location && /^(hanziflow-1000|boya-chinese-tones-ds26)\.(web\.app|firebaseapp\.com)$/.test(window.location.hostname))
+    projectId: 'hanziflow-studio-ds26',
+    appId: '1:577876538719:web:95ea2fb308092265fdf2ea',
+    storageBucket: 'hanziflow-studio-ds26.firebasestorage.app',
+    apiKey: 'AIzaSyDg3lyABl1dtsq4ARxzeR4XSc7_SQVf2l0',
+    authDomain: (typeof window !== 'undefined' && window.location && /^hanziflow-studio-ds26\.(web\.app|firebaseapp\.com)$/.test(window.location.hostname))
       ? window.location.hostname
-      : 'boya-chinese-tones-ds26.firebaseapp.com',
-    messagingSenderId: '693781446139',
+      : 'hanziflow-studio-ds26.firebaseapp.com',
+    messagingSenderId: '577876538719',
   };
 
   const DATABASE_ID = 'hanziflow';

@@ -2,7 +2,7 @@ rules_version = '2';
 
 // ===============================================================
 // Assumed Data Model — HanziFlow 1000
-// Project: boya-chinese-tones-ds26 | Database: hanziflow (Enterprise Edition)
+// Project: hanziflow-studio-ds26 | Database: hanziflow (Enterprise Edition)
 // ===============================================================
 //
 // All user data is strictly isolated under /users/{userId} and requires
