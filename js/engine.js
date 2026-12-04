@@ -892,6 +892,568 @@
     return state;
   }
 
+  /* ---------- COMPLETE MASTERY ROADMAP & ENDLESS GRIND ENGINE ---------- */
+  const TIERS = [
+    {
+      id: 1,
+      roman: 'I',
+      title: 'Survival Core',
+      phases: [1, 2],
+      coverage: '~55% of spoken Mandarin',
+      desc: 'Master the pronouns, particles, time frames, and core glue verbs that appear in every sentence.',
+    },
+    {
+      id: 2,
+      roman: 'II',
+      title: 'Conversational Engine',
+      phases: [3, 4],
+      coverage: '~66% cumulative coverage',
+      desc: 'Unlock daily motion, communication, questions, opinions, and natural sequence connectors.',
+    },
+    {
+      id: 3,
+      roman: 'III',
+      title: 'Connected Speech & Ideas',
+      phases: [5, 6, 7],
+      coverage: '~73% cumulative coverage',
+      desc: 'Build nuance modifiers, abstract actions, comparisons, culture, media, and institutional terms.',
+    },
+    {
+      id: 4,
+      roman: 'IV',
+      title: 'High-Frequency Mastery',
+      phases: [8, 9],
+      coverage: '~75%+ corpus mastery',
+      desc: 'Lock down conversational phrasing, contrast logic, and upper-tier fluency vocabulary.',
+    },
+  ];
+
+  const FRAMEWORK_STAGES = [
+    { id: 'encode', step: 1, name: 'Encode', boxDesc: 'Box 0 to 1', desc: 'Spark discovery, tone pitch trace, usage collocations, and immediate recall check.' },
+    { id: 'recognize', step: 2, name: 'Recognize', boxDesc: 'Box 2', desc: 'Fast visual and ear-only auditory recognition to lock tones without reading pinyin.' },
+    { id: 'produce', step: 3, name: 'Contextualize', boxDesc: 'Box 3', desc: 'Real-corpus cloze sentences and active Mandarin word-order assembly.' },
+    { id: 'mastered', step: 4, name: 'Automate', boxDesc: 'Box 4 to 5', desc: 'Long-interval spaced repetition (18d to 45d) and phase boss mastery gates.' },
+  ];
+
+  const PACE_PLANS = [
+    { id: 'steady', name: 'Steady Habit', daily: '30 min / day', target: '20 new words + reviews', horizon: '~42 days to all 846' },
+    { id: 'sprint', name: 'Focused Sprint', daily: '1.5 to 2 hrs / day', target: '1 Phase every 2 days + Boss', horizon: '~18 days to all 846' },
+    { id: 'marathon', name: 'Marathon Grind', daily: '3 to 5+ hrs / day', target: '1 to 2 Phases / day (Guard on)', horizon: '~6 to 9 days intensive' },
+  ];
+
+  let cachedRoadmap = null;
+  let cachedRoadmapLen = -1;
+
+  function buildRoadmap(vocabList) {
+    const vocab = vocabList || HF.VOCAB || [];
+    if (cachedRoadmap && cachedRoadmapLen === vocab.length) return cachedRoadmap;
+
+    const sorted = vocab.slice().sort((a, b) => a.rank - b.rank || a.id - b.id);
+    const phases = [];
+    const allNodes = [];
+    const nodeMap = {};
+
+    CHAPTERS.forEach((ch) => {
+      const tier = TIERS.find((t) => t.phases.includes(ch.id)) || TIERS[0];
+      const words = sorted.filter((w) => w.rank >= ch.range[0] && w.rank <= ch.range[1]);
+      const nodes = [];
+      let i = 0;
+      let idx = 1;
+      while (i < words.length) {
+        const remaining = words.length - i;
+        const take = remaining <= 14 ? remaining : 10;
+        const slice = words.slice(i, i + take);
+        const topicCounts = {};
+        slice.forEach((w) => {
+          topicCounts[w.topic] = (topicCounts[w.topic] || 0) + 1;
+        });
+        const dominantTopic = Object.keys(topicCounts).sort((a, b) => topicCounts[b] - topicCounts[a])[0] || ch.label;
+        const node = {
+          id: `n-${ch.id}-${idx}`,
+          code: `${ch.id}.${idx}`,
+          phaseId: ch.id,
+          tierId: tier.id,
+          indexInPhase: idx,
+          title: `Unit ${ch.id}.${idx}`,
+          subtitle: dominantTopic,
+          words: slice,
+          wordIds: slice.map((w) => w.id),
+          rankRange: slice.length ? [slice[0].rank, slice[slice.length - 1].rank] : ch.range,
+        };
+        nodes.push(node);
+        allNodes.push(node);
+        nodeMap[node.id] = node;
+        i += take;
+        idx++;
+      }
+
+      phases.push({
+        id: ch.id,
+        tierId: tier.id,
+        label: ch.label,
+        range: ch.range,
+        desc: ch.desc,
+        words,
+        nodes,
+        boss: {
+          id: `boss-${ch.id}`,
+          phaseId: ch.id,
+          tierId: tier.id,
+          title: `Phase ${ch.id} Boss Checkpoint`,
+          wordCount: words.length,
+        },
+      });
+    });
+
+    cachedRoadmap = { tiers: TIERS, phases, nodes: allNodes, nodeMap };
+    cachedRoadmapLen = vocab.length;
+    return cachedRoadmap;
+  }
+
+  function getRoadmapProgress(vocabList) {
+    const vocab = vocabList || HF.VOCAB || [];
+    const rm = buildRoadmap(vocab);
+    const now = Date.now();
+
+    const stages = { unseen: 0, encode: 0, recognize: 0, produce: 0, mastered: 0 };
+    let learningQueueSize = 0;
+    let totalDue = 0;
+    let totalWeak = 0;
+
+    vocab.forEach((w) => {
+      const r = state.words[w.id];
+      if (!r || (r.box === 0 && (r.right + r.wrong) === 0)) {
+        stages.unseen++;
+        return;
+      }
+      if (r.box >= 4) stages.mastered++;
+      else if (r.box === 3) stages.produce++;
+      else if (r.box === 2) stages.recognize++;
+      else {
+        stages.encode++;
+        learningQueueSize++;
+      }
+      if (r.box > 0 && r.box < 5 && r.due && r.due <= now) totalDue++;
+      if (r.wrong > 0 && r.box < 4) totalWeak++;
+    });
+
+    let recommendedNode = null;
+    let clearedNodes = 0;
+    let masteredNodes = 0;
+
+    const nodeProgress = {};
+    rm.nodes.forEach((node) => {
+      let touched = 0, familiarPlus = 0, mastered = 0, due = 0, weak = 0, right = 0, wrong = 0;
+      node.words.forEach((w) => {
+        const r = state.words[w.id];
+        const st = getStatus(w.id);
+        if (st !== 'new') touched++;
+        if (st === 'familiar' || st === 'mastered') familiarPlus++;
+        if (st === 'mastered') mastered++;
+        if (r) {
+          right += r.right || 0;
+          wrong += r.wrong || 0;
+          if (r.box > 0 && r.box < 5 && r.due && r.due <= now) due++;
+          if (r.wrong > 0 && r.box < 4) weak++;
+        }
+      });
+      const total = node.words.length || 1;
+      const isMastered = mastered === total;
+      const isCleared = familiarPlus === total;
+      if (isCleared) clearedNodes++;
+      if (isMastered) masteredNodes++;
+
+      let status = 'upcoming';
+      if (isMastered) status = 'mastered';
+      else if (isCleared) status = 'cleared';
+      else if (touched > 0) status = 'active';
+
+      if (!recommendedNode && !isCleared) {
+        recommendedNode = node;
+        status = 'next';
+      }
+
+      nodeProgress[node.id] = {
+        total,
+        touched,
+        familiarPlus,
+        mastered,
+        due,
+        weak,
+        accuracy: (right + wrong) > 0 ? Math.round((right / (right + wrong)) * 100) : 0,
+        pctFamiliar: Math.round((familiarPlus / total) * 100),
+        pctMastered: Math.round((mastered / total) * 100),
+        status,
+      };
+    });
+
+    if (!recommendedNode && rm.nodes.length) {
+      const unmastered = rm.nodes.find((n) => nodeProgress[n.id].status !== 'mastered');
+      recommendedNode = unmastered || rm.nodes[rm.nodes.length - 1];
+      if (unmastered) nodeProgress[unmastered.id].status = 'next';
+    }
+
+    const phaseProgress = {};
+    rm.phases.forEach((p) => {
+      const total = p.words.length || 1;
+      let touched = 0, familiarPlus = 0, mastered = 0, due = 0;
+      p.words.forEach((w) => {
+        const r = state.words[w.id];
+        const st = getStatus(w.id);
+        if (st !== 'new') touched++;
+        if (st === 'familiar' || st === 'mastered') familiarPlus++;
+        if (st === 'mastered') mastered++;
+        if (r && r.box > 0 && r.box < 5 && r.due && r.due <= now) due++;
+      });
+      const bossStatus = (mastered / total) >= 0.85
+        ? 'mastered'
+        : ((familiarPlus / total) >= 0.7 || (touched / total) >= 0.8)
+          ? 'ready'
+          : 'practice';
+      phaseProgress[p.id] = {
+        total,
+        touched,
+        familiarPlus,
+        mastered,
+        due,
+        pctFamiliar: Math.round((familiarPlus / total) * 100),
+        pctMastered: Math.round((mastered / total) * 100),
+        bossStatus,
+      };
+    });
+
+    const totalVocab = vocab.length || 1;
+    const familiarTotal = stages.recognize + stages.produce + stages.mastered;
+    return {
+      roadmap: rm,
+      stages,
+      learningQueueSize,
+      consolidationActive: learningQueueSize >= 25,
+      totalDue,
+      totalWeak,
+      totalVocab,
+      clearedNodes,
+      masteredNodes,
+      totalNodes: rm.nodes.length,
+      overallFamiliarPct: Math.round((familiarTotal / totalVocab) * 100),
+      overallMasteryPct: Math.round((stages.mastered / totalVocab) * 100),
+      recommendedNode,
+      nodeProgress,
+      phaseProgress,
+    };
+  }
+
+  function buildNodeSession(nodeId, vocabList) {
+    const vocab = vocabList || HF.VOCAB || [];
+    const rm = buildRoadmap(vocab);
+    const node = rm.nodeMap[nodeId];
+    if (!node || !node.words.length) return [];
+
+    const now = Date.now();
+    const unseen = node.words.filter((w) => getStatus(w.id) === 'new');
+    const learning = node.words.filter((w) => {
+      const st = getStatus(w.id);
+      return st === 'learning' || st === 'familiar';
+    }).sort((a, b) => (getWordRecord(a.id).box || 0) - (getWordRecord(b.id).box || 0));
+    const mastered = node.words.filter((w) => getStatus(w.id) === 'mastered');
+
+    const selected = [];
+    const seenIds = new Set();
+    const addW = (w) => {
+      if (w && !seenIds.has(w.id) && selected.length < node.words.length) {
+        seenIds.add(w.id);
+        selected.push(w);
+      }
+    };
+
+    // Prioritize up to 4 unseen frontier words + all learning/familiar + refresh mastered
+    unseen.slice(0, 4).forEach(addW);
+    learning.forEach(addW);
+    unseen.slice(4).forEach(addW);
+    mastered.sort((a, b) => (getWordRecord(a.id).due || now) - (getWordRecord(b.id).due || now)).forEach(addW);
+
+    const steps = [];
+    const followUps = [];
+    const quizKinds = ['cloze', 'ear', 'hanzi2meaning', 'meaning2hanzi'];
+    let kIdx = 0;
+
+    selected.forEach((w) => {
+      const st = getStatus(w.id);
+      if (st === 'new') {
+        steps.push({ kind: 'spark', word: w });
+        followUps.push(makeChallengeForWord(w, kIdx % 2 === 0 ? 'cloze' : 'ear', vocab));
+        kIdx++;
+      } else {
+        const rec = getWordRecord(w.id);
+        const preferred = rec.box >= 3 ? (kIdx % 2 === 0 ? 'cloze' : 'meaning2hanzi') : quizKinds[kIdx % quizKinds.length];
+        steps.push(makeChallengeForWord(w, preferred, vocab));
+        kIdx++;
+      }
+    });
+
+    const merged = [];
+    let fIdx = 0;
+    steps.forEach((s, i) => {
+      merged.push(s);
+      if (s.kind !== 'spark' && fIdx < followUps.length) {
+        merged.push(followUps[fIdx++]);
+      } else if (i >= 1 && s.kind === 'spark' && fIdx < followUps.length) {
+        merged.push(followUps[fIdx++]);
+      }
+    });
+    while (fIdx < followUps.length) merged.push(followUps[fIdx++]);
+
+    // Capstone sentence construction puzzle for the node!
+    const sentCandidates = node.words.filter((w) => w.ex && w.ex.length);
+    if (sentCandidates.length) {
+      const pick = sentCandidates[Math.floor(Math.random() * sentCandidates.length)];
+      merged.push({ kind: 'sentence', word: pick, puzzle: buildSentencePuzzle(pick) });
+    }
+    return merged;
+  }
+
+  function buildBossSession(phaseId, vocabList) {
+    const vocab = vocabList || HF.VOCAB || [];
+    const rm = buildRoadmap(vocab);
+    const phase = rm.phases.find((p) => p.id === Number(phaseId));
+    if (!phase || !phase.words.length) return [];
+
+    // Sample 12 words biased toward weak, familiar, and unmastered words across the full phase
+    const pool = phase.words.slice().sort((a, b) => {
+      const ra = getWordRecord(a.id);
+      const rb = getWordRecord(b.id);
+      const scoreA = (ra.wrong > 0 ? -20 : 0) + (ra.box || 0) * 5 + Math.random() * 8;
+      const scoreB = (rb.wrong > 0 ? -20 : 0) + (rb.box || 0) * 5 + Math.random() * 8;
+      return scoreA - scoreB;
+    });
+    const chosen = shuffle(pool.slice(0, Math.min(20, pool.length))).slice(0, 12);
+    const kinds = ['cloze', 'ear', 'meaning2hanzi', 'hanzi2meaning'];
+
+    return chosen.map((w, idx) => {
+      if ((idx === 5 || idx === 11) && w.ex && w.ex.length) {
+        return { kind: 'sentence', word: w, puzzle: buildSentencePuzzle(w) };
+      }
+      return makeChallengeForWord(w, kinds[idx % kinds.length], vocab);
+    });
+  }
+
+  function resolveGrindPool(mode, vocab) {
+    const rm = buildRoadmap(vocab);
+    if (mode && mode.startsWith('tier-')) {
+      const tid = Number(mode.split('-')[1]);
+      const tier = TIERS.find((t) => t.id === tid);
+      if (tier) {
+        const words = rm.phases.filter((p) => tier.phases.includes(p.id)).flatMap((p) => p.words);
+        if (words.length) return words;
+      }
+    }
+    if (mode && mode.startsWith('phase-')) {
+      const pid = Number(mode.split('-')[1]);
+      const phase = rm.phases.find((p) => p.id === pid);
+      if (phase && phase.words.length) return phase.words;
+    }
+    if (mode && mode.startsWith('node-')) {
+      const nid = mode.slice(5);
+      const node = rm.nodeMap[nid];
+      if (node && node.words.length) return node.words;
+    }
+    return vocab.slice().sort((a, b) => a.rank - b.rank || a.id - b.id);
+  }
+
+  /**
+   * Infinite adaptive card generator for multi-hour Endless Grind / Marathon sessions.
+   * Balances: Session Leech Rescue, Consolidation Guard, Due SRS Reviews, Frontier Spark,
+   * Mastery Push (Box 2-3 -> 4-5), and inline Sentence Construction every 6th active card.
+   */
+  function pickNextGrindCard(grindState, vocabList) {
+    const vocab = vocabList || HF.VOCAB || [];
+    if (!vocab.length) return null;
+
+    const gs = grindState || {};
+    const mode = gs.mode || 'marathon';
+    const count = gs.count || 0;
+    const recentIds = Array.isArray(gs.recentIds) ? gs.recentIds : [];
+    const leechQueue = Array.isArray(gs.leechQueue) ? gs.leechQueue : [];
+    const followUpQueue = Array.isArray(gs.followUpQueue) ? gs.followUpQueue : [];
+    const sparkedSet = gs.sparkedSet instanceof Set ? gs.sparkedSet : new Set();
+
+    const pool = resolveGrindPool(mode, vocab);
+    const now = Date.now();
+    const notRecent = (w) => pool.length <= 5 || !recentIds.includes(w.id);
+
+    // 1. Immediate Follow-up recall for recently Sparked words!
+    const readyFollow = followUpQueue.findIndex((f) => f.minCardIdx <= count && notRecent(f.word));
+    if (readyFollow >= 0) {
+      const item = followUpQueue.splice(readyFollow, 1)[0];
+      return Object.assign(makeChallengeForWord(item.word, item.kind || 'cloze', vocab), {
+        reason: 'Immediate recall lock',
+      });
+    }
+
+    // 2. Session Leech Rescue (missed earlier in this grind -> re-test after 3 cards!)
+    const readyLeech = leechQueue.findIndex((l) => l.minCardIdx <= count && notRecent(l.word));
+    if (readyLeech >= 0) {
+      const item = leechQueue.splice(readyLeech, 1)[0];
+      const kind = item.retries % 2 === 0 ? 'ear' : 'cloze';
+      return Object.assign(makeChallengeForWord(item.word, kind, vocab), {
+        reason: 'Weakness re-lock',
+        isLeechRetry: true,
+      });
+    }
+
+    // Partition pool by SRS mastery state
+    const dueList = [];
+    const weakList = [];
+    const learningList = [];
+    const familiarList = [];
+    const unseenList = [];
+
+    pool.forEach((w) => {
+      const r = state.words[w.id];
+      const st = getStatus(w.id);
+      if (st === 'new') unseenList.push(w);
+      else if (st === 'learning') learningList.push(w);
+      else if (st === 'familiar') familiarList.push(w);
+      if (r && r.box > 0 && r.box < 5 && r.due && r.due <= now) dueList.push(w);
+      if (r && r.wrong > 0 && r.box < 4) weakList.push(w);
+    });
+
+    const consolidationActive = learningList.length >= 25;
+    let target = null;
+    let reason = 'Roadmap frontier';
+
+    const pickFrom = (arr) => {
+      const filtered = arr.filter(notRecent);
+      const src = filtered.length ? filtered : arr;
+      if (!src.length) return null;
+      // Pick from top 4 candidates to keep frequency ordering while avoiding robotic cycles
+      const band = src.slice(0, Math.min(4, src.length));
+      return band[Math.floor(Math.random() * band.length)];
+    };
+
+    if (mode === 'weakness') {
+      weakList.sort((a, b) => {
+        const ra = getWordRecord(a.id);
+        const rb = getWordRecord(b.id);
+        const accA = (ra.right || 0) / Math.max(1, (ra.right || 0) + (ra.wrong || 0));
+        const accB = (rb.right || 0) / Math.max(1, (rb.right || 0) + (rb.wrong || 0));
+        return accA - accB || (rb.wrong || 0) - (ra.wrong || 0);
+      });
+      target = pickFrom(weakList) || pickFrom(learningList) || pickFrom(familiarList) || pickFrom(pool);
+      reason = weakList.length ? 'Weakness crusher' : 'Accuracy lock';
+    } else if (mode === 'mastery-push') {
+      const pushPool = familiarList.concat(learningList).sort((a, b) => (getWordRecord(b.id).box || 0) - (getWordRecord(a.id).box || 0));
+      target = pickFrom(dueList) || pickFrom(pushPool) || pickFrom(unseenList) || pickFrom(pool);
+      reason = 'Mastery push (Box 2-3 to 4+)';
+    } else {
+      // Adaptive Marathon / Tier / Phase / Node wave mix
+      const slot = count % 8;
+      if (consolidationActive) {
+        // Consolidation Guard: hammer learning, due, and weak words before adding new load!
+        if (slot % 2 === 0 && dueList.length) {
+          target = pickFrom(dueList);
+          reason = 'Consolidation guard (due review)';
+        } else if (weakList.length && slot % 3 === 0) {
+          target = pickFrom(weakList);
+          reason = 'Consolidation guard (weak word)';
+        } else {
+          target = pickFrom(learningList) || pickFrom(familiarList) || pickFrom(dueList) || pickFrom(pool);
+          reason = 'Consolidation guard (stabilize)';
+        }
+      } else {
+        if ((slot === 1 || slot === 5) && dueList.length) {
+          target = pickFrom(dueList);
+          reason = 'Spaced repetition review';
+        } else if (slot === 3 && weakList.length) {
+          target = pickFrom(weakList);
+          reason = 'Weak word drill';
+        } else if ((slot === 0 || slot === 4) && unseenList.length) {
+          target = pickFrom(unseenList);
+          reason = 'New frontier word';
+        } else if ((slot === 2 || slot === 6) && (learningList.length || familiarList.length)) {
+          target = pickFrom(learningList) || pickFrom(familiarList);
+          reason = 'Stage promotion';
+        } else {
+          target = pickFrom(unseenList) || pickFrom(learningList) || pickFrom(familiarList) || pickFrom(dueList) || pickFrom(pool);
+          reason = unseenList.length ? 'New frontier word' : 'Mastery retention';
+        }
+      }
+    }
+
+    if (!target) target = pool[0];
+    const rec = getWordRecord(target.id);
+    const st = getStatus(target.id);
+
+    // Stage 1: Brand-new unseen words get a crisp Spark Discovery card once per grind
+    if (st === 'new' && !sparkedSet.has(target.id)) {
+      sparkedSet.add(target.id);
+      followUpQueue.push({
+        word: target,
+        minCardIdx: count + 2,
+        kind: count % 2 === 0 ? 'cloze' : 'ear',
+      });
+      return {
+        kind: 'spark',
+        word: target,
+        reason: 'Stage 1: Encode new word',
+        consolidationActive,
+      };
+    }
+
+    // Stage 4: Every 6th active recall card weaves in an inline Sentence Builder puzzle!
+    if (count > 0 && count % 6 === 5 && rec.box >= 1 && target.ex && target.ex.length) {
+      return {
+        kind: 'sentence',
+        word: target,
+        puzzle: buildSentencePuzzle(target),
+        reason: 'Stage 4: Sentence production',
+        consolidationActive,
+      };
+    }
+
+    // Rotate modality based on cognitive mastery stage
+    let kind;
+    if (rec.box <= 1) {
+      kind = ['hanzi2meaning', 'ear', 'cloze'][count % 3];
+    } else if (rec.box === 2) {
+      kind = ['ear', 'cloze', 'meaning2hanzi'][count % 3];
+    } else {
+      kind = ['cloze', 'meaning2hanzi', 'ear', 'hanzi2meaning'][count % 4];
+    }
+
+    return Object.assign(makeChallengeForWord(target, kind, vocab), {
+      reason,
+      consolidationActive,
+    });
+  }
+
+  function recordGrindCheckpoint(meta = {}) {
+    ensureToday();
+    const right = Math.max(0, Number(meta.right) || 0);
+    const wrong = Math.max(0, Number(meta.wrong) || 0);
+    const total = right + wrong;
+    const accuracy = total > 0 ? Math.round((right / total) * 100) : 100;
+    const bonusXp = Math.max(0, Math.round(Number(meta.bonusXp) || 0));
+    if (bonusXp > 0) addXp(bonusXp);
+    const d = bumpDaily({ sessions: 1 });
+    if ((meta.maxCombo || 0) > (state.bestCombo || 0)) state.bestCombo = meta.maxCombo;
+    const sess = pushSessionRecord({
+      mode: 'flow',
+      scope: String(meta.scope || 'Endless grind').slice(0, 64),
+      right,
+      wrong,
+      accuracy,
+      score: Math.max(0, Math.round(Number(meta.score) || (meta.xpEarned || 0))),
+      maxCombo: Math.max(0, Number(meta.maxCombo) || 0),
+      xp: Math.max(0, Math.round(Number(meta.xpEarned) || bonusXp)),
+      durationSec: Math.max(1, Math.round(Number(meta.durationSec) || 1)),
+    });
+    const newBadges = checkBadges();
+    save();
+    syncCloudSession(sess);
+    return { newBadges, day: d, session: sess };
+  }
+
   function resetAll() {
     state = defaultState();
     save();
@@ -903,6 +1465,9 @@
     TOPICS,
     LEVELS,
     BADGES,
+    TIERS,
+    FRAMEWORK_STAGES,
+    PACE_PLANS,
     getState: () => state,
     getStateForCloud,
     activateCloudUser,
@@ -923,6 +1488,12 @@
     getLevel,
     getStats,
     computeLocalAnalytics,
+    buildRoadmap,
+    getRoadmapProgress,
+    buildNodeSession,
+    buildBossSession,
+    pickNextGrindCard,
+    recordGrindCheckpoint,
     recordReview,
     markKnown,
     toggleStar,

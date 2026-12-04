@@ -34,6 +34,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <span>Flow</span>
         </button>
+        <button type="button" data-tab="roadmap" class="nav-pill">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+          <span>Roadmap</span>
+        </button>
         <button type="button" data-tab="atlas" class="nav-pill">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
           <span>Atlas</span>
@@ -147,6 +151,7 @@
                   <span>Start 3-Min Flow</span>
                   <span class="pill-badge" id="smart-flow-hint">Frontier mix</span>
                 </button>
+                <button type="button" id="btn-open-roadmap" class="stock-btn">Mastery Roadmap</button>
                 <button type="button" data-flow-mode="chapter-1" class="stock-btn quick-flow-btn">Top 100 Core</button>
                 <button type="button" data-flow-mode="weak" id="btn-flow-weak" class="stock-btn quick-flow-btn is-hidden">Refresh weak words</button>
                 <button type="button" data-flow-mode="starred" id="btn-flow-starred" class="stock-btn quick-flow-btn is-hidden">Starred focus</button>
@@ -305,6 +310,34 @@
 
     <section id="view-analytics" class="stack-lg is-hidden">
       <div id="analytics-stage" class="stack-lg"></div>
+    </section>
+
+    <section id="view-roadmap" class="stack-lg is-hidden">
+      <div id="roadmap-overview" class="stack-lg"></div>
+
+      <div id="grind-session" class="session-wrap stack-md is-hidden">
+        <div class="grind-hud stack-xs">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-xs)">
+              <button type="button" id="btn-exit-grind" class="stock-btn stock-btn--compact">Save and exit</button>
+              <span id="grind-mode-pill" class="pill-badge pill-badge--blue">Endless Marathon</span>
+              <span id="grind-guard-pill" class="pill-badge pill-badge--pear is-hidden">Consolidation guard</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-xs)">
+              <span id="grind-timer" class="pill-badge viz-num">00:00</span>
+              <span id="grind-cards-pill" class="pill-badge viz-num">0 cards</span>
+              <span id="grind-acc-pill" class="pill-badge pill-badge--mint viz-num">100%</span>
+              <span id="grind-combo-pill" class="pill-badge pill-badge--coral viz-num is-hidden">0x</span>
+              <button type="button" id="btn-grind-auto" class="stock-btn stock-btn--compact" title="Auto-advance after correct answers (shortcut A)">Auto: Off</button>
+            </div>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="grind-progress-bar" class="meter-fill" style="transform:scaleX(0.05)"></div>
+          </div>
+        </div>
+
+        <div id="grind-card-stage"></div>
+      </div>
     </section>
   </main>
 

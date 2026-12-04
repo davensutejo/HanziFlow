@@ -30,6 +30,8 @@
     chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
     user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
     cloud: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
+    route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   };
 
   function svg(name, size = 15, filled = false) {
@@ -39,6 +41,9 @@
 
   let activeTab = 'flow';
   let flow = null;
+  let grind = null;
+  let grindTimer = null;
+  let grindAutoTimer = null;
   let labPuzzle = null;
   let labPlaced = [];
   let labPool = [];
@@ -246,19 +251,23 @@
   /* ---------- Navigation ---------- */
   function switchTab(tab) {
     if (blitzTimer && tab !== 'arcade') stopBlitz(false);
+    if (grind && tab !== 'roadmap') pauseGrindTimers();
     activeTab = tab;
     HF.sfx.play('tap');
 
     $$('.nav-pill').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
-    ['flow', 'atlas', 'lab', 'arcade', 'analytics'].forEach((t) => {
+    ['flow', 'roadmap', 'atlas', 'lab', 'arcade', 'analytics'].forEach((t) => {
       const sec = $(`#view-${t}`);
       if (sec) sec.classList.toggle('is-hidden', t !== tab);
     });
 
     if (tab === 'flow' && !flow) {
       renderFlowDashboard();
+    } else if (tab === 'roadmap') {
+      if (grind) resumeGrindTimers();
+      else renderRoadmapView();
     } else if (tab === 'atlas') {
       renderAtlas();
     } else if (tab === 'lab') {
@@ -2201,6 +2210,1077 @@
     }
   }
 
+  /* ---------- VIEW 6: COMPLETE MASTERY ROADMAP & ENDLESS GRIND ---------- */
+  const roadmapState = {
+    tierFilter: 'all',
+    expandedPhases: new Set(),
+    initializedExpand: false,
+    frameworkOpen: true,
+    selectedGrindMode: 'marathon',
+    autoAdvance: false,
+  };
+
+  function formatDurationClock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${pad(m)}:${pad(rem)}`;
+  }
+
+  function pauseGrindTimers() {
+    if (grindTimer) { clearInterval(grindTimer); grindTimer = null; }
+    if (grindAutoTimer) { clearTimeout(grindAutoTimer); grindAutoTimer = null; }
+  }
+
+  function resumeGrindTimers() {
+    if (!grind || grind.finished) return;
+    if (!grindTimer) {
+      grindTimer = setInterval(() => {
+        if (!grind || grind.finished) return;
+        grind.elapsedSec++;
+        const el = $('#grind-timer');
+        if (el) el.textContent = formatDurationClock(grind.elapsedSec);
+      }, 1000);
+    }
+  }
+
+  function renderRoadmapView() {
+    refreshHeader();
+    const container = $('#roadmap-overview');
+    if (!container) return;
+
+    const prog = HF.engine.getRoadmapProgress(HF.VOCAB);
+    const rm = prog.roadmap;
+    const recNode = prog.recommendedNode;
+
+    if (!roadmapState.initializedExpand && recNode) {
+      roadmapState.expandedPhases.add(recNode.phaseId);
+      roadmapState.initializedExpand = true;
+    }
+
+    const stageCounts = {
+      encode: prog.stages.encode,
+      recognize: prog.stages.recognize,
+      produce: prog.stages.produce,
+      mastered: prog.stages.mastered,
+    };
+
+    const stagesHtml = HF.engine.FRAMEWORK_STAGES.map((st) => {
+      const cnt = stageCounts[st.id] || 0;
+      const ratio = prog.totalVocab ? cnt / prog.totalVocab : 0;
+      return `
+        <div class="stage-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+            <span class="pill-badge pill-badge--blue">Stage ${st.step}</span>
+            <span class="viz-num" style="font-size:var(--text-xs);font-weight:600;color:var(--color-ink)">${cnt} words</span>
+          </div>
+          <div style="font-size:var(--text-sm);font-weight:600;color:var(--color-ink)">${esc(st.name)} (${esc(st.boxDesc)})</div>
+          <p style="font-size:11px;color:var(--color-muted);line-height:1.45">${esc(st.desc)}</p>
+          <div class="meter-track" style="margin-top:auto">
+            <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, ratio)})"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const paceHtml = HF.engine.PACE_PLANS.map((p) => `
+      <div class="pace-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+          <strong style="font-size:var(--text-sm)">${esc(p.name)}</strong>
+          <span class="pill-badge pill-badge--mint viz-num">${esc(p.daily)}</span>
+        </div>
+        <div style="font-size:var(--text-xs);color:var(--color-ink-2)">${esc(p.target)}</div>
+        <div class="viz-num" style="font-size:11px;color:var(--color-muted)">${esc(p.horizon)}</div>
+      </div>
+    `).join('');
+
+    const visibleTiers = rm.tiers.filter((t) => roadmapState.tierFilter === 'all' || String(t.id) === roadmapState.tierFilter);
+
+    const tiersHtml = visibleTiers.map((tier) => {
+      const tierPhases = rm.phases.filter((p) => tier.phases.includes(p.id));
+      const tierTotal = tierPhases.reduce((acc, p) => acc + p.words.length, 0);
+      const tierMastered = tierPhases.reduce((acc, p) => acc + (prog.phaseProgress[p.id].mastered || 0), 0);
+      const tierFamiliar = tierPhases.reduce((acc, p) => acc + (prog.phaseProgress[p.id].familiarPlus || 0), 0);
+
+      const phasesHtml = tierPhases.map((phase) => {
+        const pp = prog.phaseProgress[phase.id];
+        const isOpen = roadmapState.expandedPhases.has(phase.id);
+
+        const nodesHtml = isOpen
+          ? `
+            <div class="node-grid">
+              ${phase.nodes.map((node) => {
+                const np = prog.nodeProgress[node.id];
+                const tileCls = np.status === 'mastered'
+                  ? 'is-mastered'
+                  : np.status === 'next'
+                    ? 'is-next'
+                    : np.status === 'cleared'
+                      ? 'is-cleared'
+                      : '';
+                const badgeMap = {
+                  mastered: { label: 'Mastered', cls: 'pill-badge--mint' },
+                  cleared: { label: 'Cleared', cls: 'pill-badge--blue' },
+                  next: { label: 'Up next', cls: 'pill-badge--pear' },
+                  active: { label: 'In progress', cls: 'pill-badge--coral' },
+                  upcoming: { label: 'Queued', cls: '' },
+                };
+                const b = badgeMap[np.status] || badgeMap.upcoming;
+                const preview = node.words.slice(0, 6).map((w) => wText(w)).join(' ');
+
+                return `
+                  <div class="node-tile ${tileCls}">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+                      <span class="viz-num" style="font-size:var(--text-xs);font-weight:600;color:var(--color-muted)">Unit ${esc(node.code)} (#${node.rankRange[0]} to #${node.rankRange[1]})</span>
+                      <span class="pill-badge ${b.cls}" style="padding:1px 7px;font-size:11px">${b.label}</span>
+                    </div>
+                    <div class="node-preview hanzi">${esc(preview)}</div>
+                    <div style="font-size:11px;color:var(--color-muted)">${esc(node.subtitle)} (${np.total} words)</div>
+                    <div class="stack-xs" style="gap:var(--space-3xs)">
+                      <div style="display:flex;justify-content:space-between;font-size:11px" class="viz-num">
+                        <span style="color:var(--color-accent-2)">${np.familiarPlus}/${np.total} familiar</span>
+                        <span style="color:var(--color-mint-deep)">${np.mastered}/${np.total} mastered</span>
+                      </div>
+                      <div class="meter-track">
+                        <div class="meter-fill" style="transform:scaleX(${Math.max(0.03, np.familiarPlus / Math.max(1, np.total))})"></div>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:var(--space-xs);padding-top:var(--space-2xs)">
+                      <button type="button" data-start-node="${esc(node.id)}" class="stock-btn stock-btn--compact ${np.status === 'next' ? 'stock-btn--mint' : ''}" style="flex:1">Study</button>
+                      <button type="button" data-grind-node="${esc(node.id)}" class="stock-btn stock-btn--compact" title="Endlessly drill these ${np.total} words until mastered">Grind</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="boss-banner ${pp.bossStatus === 'mastered' ? 'is-mastered' : ''}">
+              <div style="display:flex;align-items:center;gap:var(--space-sm)">
+                <span style="color:var(--color-accent-deep);display:inline-flex">${svg('shield', 20)}</span>
+                <div>
+                  <div style="font-size:var(--text-sm);font-weight:600">${esc(phase.boss.title)}</div>
+                  <div style="font-size:var(--text-xs);color:var(--color-muted)">12 mixed retrieval, ear, cloze, and sentence challenges across all ${phase.words.length} Phase ${phase.id} words. Score 80%+ to pass.</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:var(--space-xs)">
+                <span class="pill-badge ${pp.bossStatus === 'mastered' ? 'pill-badge--mint' : pp.bossStatus === 'ready' ? 'pill-badge--pear' : ''}">${pp.bossStatus === 'mastered' ? 'Phase mastered' : pp.bossStatus === 'ready' ? 'Ready for boss' : `${pp.pctFamiliar}% familiar`}</span>
+                <button type="button" data-start-boss="${phase.id}" class="stock-btn stock-btn--compact stock-btn--mint">Challenge boss</button>
+              </div>
+            </div>
+          `
+          : '';
+
+        return `
+          <div class="phase-card">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-sm)">
+              <button type="button" data-toggle-phase="${phase.id}" class="phase-toggle" style="flex:1;min-width:240px" aria-expanded="${isOpen ? 'true' : 'false'}">
+                <div class="stack-xs" style="gap:2px">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-xs)">
+                    <span class="pill-badge pill-badge--blue">Phase ${phase.id}</span>
+                    <span style="font-size:var(--text-md);font-weight:600">${esc(phase.label)}</span>
+                    <span class="viz-num" style="font-size:var(--text-xs);color:var(--color-muted)">Ranks ${phase.range[0]} to ${phase.range[1]} (${phase.nodes.length} units)</span>
+                  </div>
+                  <div style="font-size:var(--text-xs);color:var(--color-muted)">${esc(phase.desc)}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:var(--space-sm)">
+                  <span class="viz-num" style="font-size:var(--text-xs);font-weight:600;color:var(--color-mint-deep)">${pp.mastered}/${pp.total} mastered</span>
+                  <span class="pill-badge">${isOpen ? 'Collapse' : 'Open units'}</span>
+                </div>
+              </button>
+              <button type="button" data-grind-phase="${phase.id}" class="stock-btn stock-btn--compact" title="Endlessly grind all Phase ${phase.id} words">Grind phase</button>
+            </div>
+            <div class="meter-track" style="margin-top:var(--space-xs)">
+              <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, pp.familiarPlus / Math.max(1, pp.total))})"></div>
+            </div>
+            ${nodesHtml}
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="stack-md">
+          <div class="section-bar">
+            <div>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-xs)">
+                <span class="pill-badge pill-badge--pear">Tier ${esc(tier.roman)}</span>
+                <h3 style="font-size:var(--text-xl)">${esc(tier.title)}</h3>
+                <span class="pill-badge">${esc(tier.coverage)}</span>
+              </div>
+              <p style="font-size:var(--text-xs);color:var(--color-muted);margin-top:var(--space-3xs)">${esc(tier.desc)}</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:var(--space-xs)">
+              <span class="viz-num" style="font-size:var(--text-xs);color:var(--color-muted)">${tierFamiliar}/${tierTotal} familiar, ${tierMastered} mastered</span>
+              <button type="button" data-grind-tier="${tier.id}" class="stock-btn stock-btn--compact">Grind Tier ${esc(tier.roman)}</button>
+            </div>
+          </div>
+          <div class="stack-sm">${phasesHtml}</div>
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="paper-sheet stack-md">
+        <div class="section-bar">
+          <div class="stack-xs" style="gap:var(--space-2xs)">
+            <div style="display:flex;flex-wrap:wrap;gap:var(--space-xs)">
+              <span class="pill-badge pill-badge--mint">${svg('route', 13)}<span>4 Tiers, 9 Phases, ${prog.totalNodes} Units + 9 Boss Gates</span></span>
+              ${prog.consolidationActive ? `<span class="pill-badge pill-badge--pear">Consolidation Guard active (${prog.learningQueueSize} learning)</span>` : ''}
+            </div>
+            <h2 class="section-heading">Mastery Roadmap and Endless Grind</h2>
+            <p class="section-sub">Follow all 846 high-frequency Mandarin entries step by step from Survival Core to Fluency Polish, or launch an adaptive multi-hour marathon that feeds reviews, weak words, new units, and sentence production continuously.</p>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:var(--space-xs);align-items:center">
+            ${recNode ? `<button type="button" id="rm-continue-next" class="stock-btn stock-btn--primary">${svg('bolt', 16)}<span>Continue Unit ${esc(recNode.code)}</span></button>` : ''}
+            <button type="button" id="rm-quick-marathon" class="stock-btn stock-btn--mint">Start Endless Marathon</button>
+          </div>
+        </div>
+
+        <div class="stat-strip">
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-accent-2)">${prog.clearedNodes} / ${prog.totalNodes}</div>
+            <div class="stat-lbl">Units cleared</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-mint-deep)">${prog.stages.mastered} / ${prog.totalVocab}</div>
+            <div class="stat-lbl">Mastered (${prog.overallMasteryPct}%)</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-ink)">${prog.learningQueueSize}</div>
+            <div class="stat-lbl">Active learning queue</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-accent-3)">${prog.totalDue}</div>
+            <div class="stat-lbl">SRS reviews due</div>
+          </div>
+        </div>
+
+        <div class="grind-bar">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-sm);flex:1;min-width:240px">
+            <div>
+              <label for="grind-mode-select" style="display:block;font-size:11px;font-weight:600;color:var(--color-muted);margin-bottom:2px">Endless grind strategy</label>
+              <select id="grind-mode-select" class="field-select" style="min-height:38px">
+                <option value="marathon" ${roadmapState.selectedGrindMode === 'marathon' ? 'selected' : ''}>Adaptive Marathon (All 846 + Consolidation Guard)</option>
+                <option value="mastery-push" ${roadmapState.selectedGrindMode === 'mastery-push' ? 'selected' : ''}>Mastery Push (Promote Box 1 to 3 into Mastered)</option>
+                <option value="weakness" ${roadmapState.selectedGrindMode === 'weakness' ? 'selected' : ''}>Weakness Crusher (Missed and low-accuracy words)</option>
+                <option value="tier-1" ${roadmapState.selectedGrindMode === 'tier-1' ? 'selected' : ''}>Tier I Deep Grind (Ranks 1 to 200)</option>
+                <option value="tier-2" ${roadmapState.selectedGrindMode === 'tier-2' ? 'selected' : ''}>Tier II Deep Grind (Ranks 201 to 400)</option>
+                <option value="tier-3" ${roadmapState.selectedGrindMode === 'tier-3' ? 'selected' : ''}>Tier III Deep Grind (Ranks 401 to 700)</option>
+                <option value="tier-4" ${roadmapState.selectedGrindMode === 'tier-4' ? 'selected' : ''}>Tier IV Deep Grind (Ranks 701 to 906)</option>
+              </select>
+            </div>
+            <button type="button" id="rm-toggle-auto" class="stock-btn stock-btn--compact ${roadmapState.autoAdvance ? 'is-active-filter' : ''}" style="margin-top:14px">
+              Auto-advance: ${roadmapState.autoAdvance ? 'On' : 'Off'}
+            </button>
+          </div>
+          <button type="button" id="rm-launch-grind" class="stock-btn stock-btn--mint">Launch Endless Grind</button>
+        </div>
+      </div>
+
+      <div class="paper-sheet stack-md">
+        <div class="section-bar">
+          <div>
+            <h3 style="font-size:var(--text-lg)">The HanziFlow 4-Stage Mastery Framework</h3>
+            <p style="font-size:var(--text-xs);color:var(--color-muted)">Every word climbs from Spark Encoding to automated long-term memory. Consolidation Guard automatically pauses new words if 25+ entries sit unstabilized in Stage 1.</p>
+          </div>
+          <button type="button" id="rm-toggle-framework" class="stock-btn stock-btn--compact">${roadmapState.frameworkOpen ? 'Hide blueprint' : 'Show blueprint'}</button>
+        </div>
+        ${roadmapState.frameworkOpen ? `
+          <div class="stage-grid">${stagesHtml}</div>
+          <div class="stack-xs">
+            <div style="font-size:var(--text-xs);font-weight:600;color:var(--color-muted)">Recommended grind schedules</div>
+            <div class="pace-grid">${paceHtml}</div>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="stack-md">
+        <div class="section-bar">
+          <div style="display:flex;flex-wrap:wrap;gap:var(--space-xs)">
+            <button type="button" data-tier-filter="all" class="stock-btn stock-btn--compact ${roadmapState.tierFilter === 'all' ? 'is-active-filter' : ''}">All Tiers (846)</button>
+            ${rm.tiers.map((t) => `<button type="button" data-tier-filter="${t.id}" class="stock-btn stock-btn--compact ${roadmapState.tierFilter === String(t.id) ? 'is-active-filter' : ''}">Tier ${esc(t.roman)}: ${esc(t.title)}</button>`).join('')}
+          </div>
+          <button type="button" id="rm-expand-all" class="inline-link">${roadmapState.expandedPhases.size >= rm.phases.length ? 'Collapse phases' : 'Expand all phases'}</button>
+        </div>
+        <div class="stack-lg">${tiersHtml}</div>
+      </div>
+    `;
+
+    if ($('#rm-continue-next') && recNode) {
+      $('#rm-continue-next').addEventListener('click', () => startRoadmapNode(recNode.id));
+    }
+    if ($('#rm-quick-marathon')) {
+      $('#rm-quick-marathon').addEventListener('click', () => startEndlessGrind('marathon', 'Adaptive Marathon'));
+    }
+    if ($('#grind-mode-select')) {
+      $('#grind-mode-select').addEventListener('change', (e) => {
+        roadmapState.selectedGrindMode = e.target.value;
+      });
+    }
+    if ($('#rm-toggle-auto')) {
+      $('#rm-toggle-auto').addEventListener('click', () => {
+        roadmapState.autoAdvance = !roadmapState.autoAdvance;
+        HF.sfx.play('tap');
+        renderRoadmapView();
+      });
+    }
+    if ($('#rm-launch-grind')) {
+      $('#rm-launch-grind').addEventListener('click', () => {
+        const sel = $('#grind-mode-select');
+        const mode = sel ? sel.value : roadmapState.selectedGrindMode;
+        const label = sel && sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text.split(' (')[0] : 'Endless Grind';
+        startEndlessGrind(mode, label);
+      });
+    }
+    if ($('#rm-toggle-framework')) {
+      $('#rm-toggle-framework').addEventListener('click', () => {
+        roadmapState.frameworkOpen = !roadmapState.frameworkOpen;
+        HF.sfx.play('tap');
+        renderRoadmapView();
+      });
+    }
+    if ($('#rm-expand-all')) {
+      $('#rm-expand-all').addEventListener('click', () => {
+        if (roadmapState.expandedPhases.size >= rm.phases.length) {
+          roadmapState.expandedPhases.clear();
+          if (recNode) roadmapState.expandedPhases.add(recNode.phaseId);
+        } else {
+          rm.phases.forEach((p) => roadmapState.expandedPhases.add(p.id));
+        }
+        HF.sfx.play('tap');
+        renderRoadmapView();
+      });
+    }
+    $$('[data-tier-filter]').forEach((b) => {
+      b.addEventListener('click', () => {
+        roadmapState.tierFilter = b.dataset.tierFilter;
+        HF.sfx.play('tap');
+        renderRoadmapView();
+      });
+    });
+    $$('[data-toggle-phase]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const pid = Number(b.dataset.togglePhase);
+        if (roadmapState.expandedPhases.has(pid)) roadmapState.expandedPhases.delete(pid);
+        else roadmapState.expandedPhases.add(pid);
+        HF.sfx.play('tap');
+        renderRoadmapView();
+      });
+    });
+    $$('[data-start-node]').forEach((b) => {
+      b.addEventListener('click', () => startRoadmapNode(b.dataset.startNode));
+    });
+    $$('[data-grind-node]').forEach((b) => {
+      const nid = b.dataset.grindNode;
+      const node = rm.nodeMap[nid];
+      b.addEventListener('click', () => startEndlessGrind(`node-${nid}`, node ? `Grind ${node.title}` : 'Unit Grind'));
+    });
+    $$('[data-grind-phase]').forEach((b) => {
+      const pid = Number(b.dataset.grindPhase);
+      b.addEventListener('click', () => startEndlessGrind(`phase-${pid}`, `Phase ${pid} Deep Grind`));
+    });
+    $$('[data-grind-tier]').forEach((b) => {
+      const tid = Number(b.dataset.grindTier);
+      b.addEventListener('click', () => startEndlessGrind(`tier-${tid}`, `Tier ${tid} Deep Grind`));
+    });
+    $$('[data-start-boss]').forEach((b) => {
+      b.addEventListener('click', () => startBossCheckpoint(Number(b.dataset.startBoss)));
+    });
+  }
+
+  /* ---------- UNIFIED ENDLESS GRIND, UNIT & BOSS RUNNER ---------- */
+  function openGrindRunner(config) {
+    pauseGrindTimers();
+    HF.sfx.play('flip');
+    grind = Object.assign({
+      runKind: 'endless', // endless | node | boss
+      mode: 'marathon',
+      label: 'Adaptive Marathon',
+      nodeId: null,
+      phaseId: null,
+      steps: [],
+      idx: 0,
+      current: null,
+      count: 0,
+      right: 0,
+      wrong: 0,
+      combo: 0,
+      maxCombo: 0,
+      xpEarned: 0,
+      elapsedSec: 0,
+      checkpointedAtCount: 0,
+      answered: false,
+      finished: false,
+      recentIds: [],
+      leechQueue: [],
+      followUpQueue: [],
+      sparkedSet: new Set(),
+      promotedWords: [],
+      sentPlaced: [],
+      sentPool: [],
+      sentSolved: false,
+    }, config);
+
+    $('#roadmap-overview').classList.add('is-hidden');
+    $('#grind-session').classList.remove('is-hidden');
+    resumeGrindTimers();
+    advanceGrindStep(true);
+  }
+
+  function startEndlessGrind(mode, label) {
+    openGrindRunner({
+      runKind: 'endless',
+      mode: mode || 'marathon',
+      label: label || 'Adaptive Marathon',
+    });
+  }
+
+  function startRoadmapNode(nodeId) {
+    const rm = HF.engine.buildRoadmap(HF.VOCAB);
+    const node = rm.nodeMap[nodeId];
+    const steps = HF.engine.buildNodeSession(nodeId, HF.VOCAB);
+    if (!node || !steps.length) {
+      showToast('Could not build unit lesson.', 'route', 'amber');
+      return;
+    }
+    openGrindRunner({
+      runKind: 'node',
+      mode: `node-${nodeId}`,
+      nodeId,
+      phaseId: node.phaseId,
+      label: `${node.title}, ${node.subtitle}`,
+      steps,
+    });
+  }
+
+  function startBossCheckpoint(phaseId) {
+    const steps = HF.engine.buildBossSession(phaseId, HF.VOCAB);
+    if (!steps.length) {
+      showToast('Could not build Boss Checkpoint.', 'shield', 'amber');
+      return;
+    }
+    openGrindRunner({
+      runKind: 'boss',
+      mode: `phase-${phaseId}`,
+      phaseId,
+      label: `Phase ${phaseId} Boss Checkpoint`,
+      steps,
+    });
+  }
+
+  function updateGrindHUD() {
+    if (!grind) return;
+    $('#grind-mode-pill').textContent = grind.label;
+    $('#grind-timer').textContent = formatDurationClock(grind.elapsedSec);
+    if (grind.runKind === 'endless') {
+      const wave = Math.floor(grind.count / 10) + 1;
+      const inWave = grind.count % 10;
+      $('#grind-cards-pill').textContent = `Wave ${wave}, ${grind.count} cards`;
+      $('#grind-progress-bar').style.transform = `scaleX(${Math.max(0.06, (inWave + (grind.answered ? 1 : 0)) / 10)})`;
+    } else {
+      const total = Math.max(1, grind.steps.length);
+      $('#grind-cards-pill').textContent = `Step ${Math.min(grind.idx + 1, total)} / ${total}`;
+      $('#grind-progress-bar').style.transform = `scaleX(${Math.max(0.05, Math.min(1, (grind.idx + (grind.answered ? 1 : 0)) / total))})`;
+    }
+    const attempts = grind.right + grind.wrong;
+    const acc = attempts > 0 ? Math.round((grind.right / attempts) * 100) : 100;
+    $('#grind-acc-pill').textContent = `${acc}%`;
+    const comboPill = $('#grind-combo-pill');
+    comboPill.textContent = `${grind.combo}x`;
+    comboPill.classList.toggle('is-hidden', grind.combo < 2);
+
+    const guardPill = $('#grind-guard-pill');
+    const isGuard = Boolean(grind.current && grind.current.consolidationActive);
+    guardPill.classList.toggle('is-hidden', !isGuard);
+
+    const autoBtn = $('#btn-grind-auto');
+    if (autoBtn) {
+      autoBtn.textContent = `Auto: ${roadmapState.autoAdvance ? 'On' : 'Off'}`;
+      autoBtn.classList.toggle('is-active-filter', roadmapState.autoAdvance);
+    }
+  }
+
+  function advanceGrindStep(isFirst = false) {
+    if (!grind) return;
+    if (grindAutoTimer) { clearTimeout(grindAutoTimer); grindAutoTimer = null; }
+    HF.speech.stop();
+
+    if (!isFirst) {
+      if (grind.runKind === 'endless') {
+        grind.count++;
+        if (grind.count > 0 && grind.count % 10 === 0) {
+          HF.sfx.play('complete');
+          showToast(`Wave ${grind.count / 10} complete. ${grind.count} cards cleared.`, 'flame', 'amber');
+        }
+        if (grind.count > 0 && grind.count % 25 === 0) {
+          showToast('25-card milestone. Roll your shoulders and hydrate whenever you need.', 'bulb', 'blue');
+        }
+        // Periodic background checkpoint every 15 cards so multi-hour grinds persist continuously
+        if ((grind.count - grind.checkpointedAtCount) >= 15 && (grind.right + grind.wrong) > 0) {
+          grind.checkpointedAtCount = grind.count;
+          HF.engine.recordGrindCheckpoint({
+            scope: `${grind.label} (checkpoint)`,
+            right: grind.right,
+            wrong: grind.wrong,
+            xpEarned: grind.xpEarned,
+            maxCombo: grind.maxCombo,
+            durationSec: Math.max(1, grind.elapsedSec),
+          });
+        }
+      } else {
+        grind.idx++;
+        if (grind.idx >= grind.steps.length) {
+          renderGrindSummary();
+          return;
+        }
+      }
+    }
+
+    grind.answered = false;
+    grind.sentPlaced = [];
+    grind.sentPool = [];
+    grind.sentSolved = false;
+
+    if (grind.runKind === 'endless') {
+      const nextCard = HF.engine.pickNextGrindCard(grind, HF.VOCAB);
+      if (!nextCard) {
+        exitGrindSession(true);
+        return;
+      }
+      grind.current = nextCard;
+      grind.recentIds.push(nextCard.word.id);
+      if (grind.recentIds.length > 4) grind.recentIds.shift();
+    } else {
+      grind.current = grind.steps[grind.idx];
+    }
+
+    updateGrindHUD();
+    renderGrindCard();
+  }
+
+  function renderGrindCard() {
+    if (!grind || !grind.current) return;
+    const step = grind.current;
+    const w = step.word;
+    const stage = $('#grind-card-stage');
+    const autoPlay = HF.speech.getPrefs().autoPlay;
+    const tones = HF.tones.getTones(w.pinyin, [...w.simp].length);
+
+    if (step.kind === 'spark') {
+      const ch = HF.engine.getChapterForRank(w.rank);
+      stage.innerHTML = `
+        <div class="paper-sheet stack-md modal-pop">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+            <span class="pill-badge pill-badge--mint">${svg('spark', 13)}<span>${esc(step.reason || 'Stage 1: Encode new word')}</span></span>
+            <span class="pill-badge viz-num">Rank #${w.rank}, Ch.${ch.id}, ${esc(w.pos)}</span>
+          </div>
+
+          <div class="paper-well" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-md)">
+            <div class="stack-xs">
+              <div style="display:flex;align-items:baseline;gap:var(--space-sm)">
+                <span class="hanzi" style="font-size:3.25rem;font-weight:700;line-height:1.05">${esc(wText(w))}</span>
+                ${w.simp !== w.trad ? `<span class="hanzi" style="font-size:var(--text-md);color:var(--color-muted)">(${esc(altText(w))})</span>` : ''}
+              </div>
+              <div style="font-size:var(--text-lg)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>
+              <div style="font-size:var(--text-md);font-weight:600;color:var(--color-mint-deep)">${esc(w.meaning)}</div>
+            </div>
+            <div class="stack-xs" style="align-items:center">
+              ${HF.tones.renderToneContourSVG(w.pinyin, w.simp, 'gsp' + grind.count + '_' + grind.idx)}
+              <div style="display:flex;gap:var(--space-xs)">
+                <button type="button" id="gspark-speak" class="stock-btn stock-btn--compact">${svg('volume', 14)}<span>Speak</span></button>
+                <button type="button" id="gspark-slow" class="stock-btn stock-btn--compact" title="Slow">${svg('slow', 14)}</button>
+                <button type="button" id="gspark-synth" class="stock-btn stock-btn--compact" title="Tone synth">${svg('wave', 14)}</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="usage-grid">
+            ${(w.usage || []).slice(0, 2).map((u) => `
+              <button type="button" data-gspk="${esc(u.p)}" class="gspk-item stock-btn" style="flex-direction:column;align-items:flex-start;min-height:auto;padding:var(--space-sm);white-space:normal;text-align:left;gap:2px">
+                <span class="hanzi" style="font-size:var(--text-md);font-weight:700">${esc(useText(u))}</span>
+                <span style="font-size:var(--text-xs);color:var(--color-accent-2)">${esc(u.py)}</span>
+                <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">${esc(u.m)}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          ${w.ex && w.ex[0] ? `
+            <button type="button" data-gspk="${esc(w.ex[0].zh)}" class="gspk-item stock-btn" style="width:100%;flex-direction:column;align-items:flex-start;min-height:auto;padding:var(--space-sm) var(--space-md);white-space:normal;text-align:left;gap:2px">
+              <span class="hanzi" style="font-size:var(--text-md);font-weight:700">${esc(exText(w.ex[0]))}</span>
+              <span style="font-size:var(--text-xs);color:var(--color-accent-2)">${esc(w.ex[0].py)}</span>
+              <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">${esc(w.ex[0].en)}</span>
+            </button>
+          ` : ''}
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:var(--space-sm)">
+            <span style="font-size:var(--text-xs);color:var(--color-muted)">Encoded now, recall check coming up in 2 cards.</span>
+            <button type="button" id="btn-gspark-next" class="stock-btn stock-btn--primary">Got it, continue</button>
+          </div>
+        </div>
+      `;
+
+      const spk = $('#gspark-speak');
+      spk.addEventListener('click', () => speakWord(w, spk, false));
+      $('#gspark-slow').addEventListener('click', () => speakWord(w, spk, true));
+      $('#gspark-synth').addEventListener('click', () => HF.sfx.playToneContour(tones));
+      $$('.gspk-item').forEach((b) => b.addEventListener('click', () => speakSentence(b.dataset.gspk, b)));
+      $('#btn-gspark-next').addEventListener('click', () => {
+        HF.sfx.play('flip');
+        advanceGrindStep(false);
+      });
+      if (autoPlay) setTimeout(() => speakWord(w, spk, false), 140);
+      return;
+    }
+
+    if (step.kind === 'sentence' && step.puzzle) {
+      const puz = step.puzzle;
+      const targetTokens = HF.engine.getState().script === 'trad' ? puz.tradTokens : puz.simpTokens;
+      if (!grind.sentPool.length) {
+        grind.sentPool = HF.engine.shuffle(targetTokens.map((t, i) => ({ id: i, text: t, used: false })));
+      }
+      renderGrindSentenceCard(puz, targetTokens);
+      return;
+    }
+
+    // Multiple-choice challenge (cloze | ear | meaning2hanzi | hanzi2meaning)
+    let badgeText = 'Snap recall';
+    let badgeIcon = 'bolt';
+    let promptHTML = '';
+
+    if (step.kind === 'cloze' && step.ex) {
+      badgeText = 'Context cloze';
+      badgeIcon = 'puzzle';
+      const sentence = exText(step.ex);
+      const targetStr = wText(w);
+      const masked = sentence.replace(targetStr, '<span id="gcloze-slot" class="cloze-blank">___</span>');
+      promptHTML = `
+        <div class="stack-sm" style="text-align:center;padding:var(--space-sm) 0">
+          <div style="font-size:var(--text-xs);color:var(--color-muted);font-weight:600">Complete the natural Mandarin sentence:</div>
+          <div class="hanzi" style="font-size:var(--text-2xl);font-weight:700;line-height:1.45">${masked}</div>
+          <div style="font-size:var(--text-sm);color:var(--color-ink-2)">“${esc(step.ex.en)}”</div>
+        </div>
+      `;
+    } else if (step.kind === 'ear') {
+      badgeText = 'Ear listen';
+      badgeIcon = 'headphones';
+      promptHTML = `
+        <div class="stack-md" style="text-align:center;padding:var(--space-sm) 0;align-items:center">
+          <div style="font-size:var(--text-xs);color:var(--color-muted);font-weight:600">Listen carefully and lock the right word:</div>
+          <div style="display:flex;align-items:center;gap:var(--space-xs);flex-wrap:wrap;justify-content:center">
+            <button type="button" id="gear-play-btn" class="stock-btn">${svg('volume', 18)}<span>Play audio</span></button>
+            <button type="button" id="gear-slow-btn" class="stock-btn stock-btn--compact">${svg('slow', 14)}<span>Slow</span></button>
+            <button type="button" id="gear-synth-btn" class="stock-btn stock-btn--compact">${svg('wave', 14)}<span>Tone hint</span></button>
+          </div>
+          <div id="gear-contour-reveal" class="is-hidden" style="display:flex;justify-content:center">
+            ${HF.tones.renderToneContourSVG(w.pinyin, w.simp, 'gear' + grind.count + '_' + grind.idx)}
+          </div>
+        </div>
+      `;
+    } else if (step.kind === 'meaning2hanzi') {
+      badgeText = 'Meaning to Hanzi';
+      badgeIcon = 'compass';
+      promptHTML = `
+        <div style="text-align:center;padding:var(--space-md) 0" class="stack-sm">
+          <div style="font-size:var(--text-xs);color:var(--color-muted);font-weight:600">Which Mandarin word means:</div>
+          <div style="font-size:var(--text-2xl);font-weight:600;color:var(--color-ink)">${esc(w.meaning)}</div>
+          <div style="display:flex;justify-content:center;gap:var(--space-xs);flex-wrap:wrap">
+            <span class="pill-badge">${esc(w.pos)}</span>
+            ${w.usage && w.usage[0] ? `<span class="pill-badge">Pattern: ${esc(w.usage[0].m)}</span>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      promptHTML = `
+        <div style="text-align:center;padding:var(--space-sm) 0" class="stack-xs">
+          <div style="display:flex;align-items:center;justify-content:center;gap:var(--space-sm)">
+            <span class="hanzi" style="font-size:3.25rem;font-weight:700;line-height:1.05">${esc(wText(w))}</span>
+            <button type="button" id="gsnap-speak-btn" class="stock-btn stock-btn--compact" aria-label="Speak word">${svg('volume', 16)}</button>
+          </div>
+          <div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>
+          <div class="viz-num" style="font-size:var(--text-xs);color:var(--color-muted)">Rank #${w.rank}, ${esc(w.pos)}</div>
+        </div>
+      `;
+    }
+
+    const optionsHTML = step.options.map((opt, oi) => {
+      const mainLabel = step.kind === 'hanzi2meaning'
+        ? `<div style="font-size:var(--text-md);font-weight:600">${esc(opt.meaning)}</div><div style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</div>`
+        : step.kind === 'ear'
+          ? `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-xs)"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div><div style="font-size:var(--text-xs);color:var(--color-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(opt.meaning)}</div>`
+          : `<div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-xs)"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>`;
+
+      return `
+        <button type="button" data-gopt-idx="${oi}" data-gopt-id="${opt.id}" class="flow-opt">
+          <span class="opt-key mono">${oi + 1}</span>
+          <div style="flex:1;min-width:0">${mainLabel}</div>
+        </button>
+      `;
+    }).join('');
+
+    stage.innerHTML = `
+      <div id="grind-challenge-card" class="paper-sheet stack-md modal-pop">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+          <div style="display:flex;flex-wrap:wrap;gap:var(--space-xs)">
+            <span class="pill-badge pill-badge--blue">${svg(badgeIcon, 13)}<span>${badgeText}</span></span>
+            ${step.reason ? `<span class="pill-badge">${esc(step.reason)}</span>` : ''}
+          </div>
+          <span class="hide-sm" style="font-size:var(--text-xs);color:var(--color-muted)">1-4 answer, Space speak, Enter next, A auto</span>
+        </div>
+
+        ${promptHTML}
+
+        <div class="options-grid">${optionsHTML}</div>
+
+        <div id="grind-feedback" class="is-hidden paper-well stack-sm modal-pop"></div>
+      </div>
+    `;
+
+    if ($('#gear-play-btn')) {
+      const btn = $('#gear-play-btn');
+      btn.addEventListener('click', () => speakWord(w, btn, false));
+      $('#gear-slow-btn').addEventListener('click', () => speakWord(w, btn, true));
+      $('#gear-synth-btn').addEventListener('click', () => {
+        $('#gear-contour-reveal').classList.remove('is-hidden');
+        HF.sfx.playToneContour(tones);
+      });
+      if (autoPlay) setTimeout(() => speakWord(w, btn, false), 140);
+    }
+    if ($('#gsnap-speak-btn')) {
+      const btn = $('#gsnap-speak-btn');
+      btn.addEventListener('click', () => speakWord(w, btn, false));
+      if (autoPlay) setTimeout(() => speakWord(w, btn, false), 140);
+    }
+
+    $$('[data-gopt-id]').forEach((btn) => {
+      btn.addEventListener('click', () => submitGrindOption(Number(btn.dataset.goptId), btn));
+    });
+  }
+
+  function renderGrindSentenceCard(puz, targetTokens) {
+    const w = puz.word;
+    const ex = puz.ex;
+    const stage = $('#grind-card-stage');
+    stage.innerHTML = `
+      <div class="paper-sheet stack-md modal-pop">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+          <span class="pill-badge pill-badge--mint">${svg('puzzle', 13)}<span>Stage 4: Sentence production</span></span>
+          <button type="button" id="gsent-hear" class="stock-btn stock-btn--compact">${svg('volume', 14)}<span>Audio hint</span></button>
+        </div>
+
+        <div class="paper-well stack-xs">
+          <div style="font-size:var(--text-xs);color:var(--color-muted)">Target word: <strong class="hanzi">${esc(wText(w))}</strong> (${esc(w.pinyin)}), ${esc(w.meaning)}</div>
+          <div style="font-size:var(--text-lg);font-weight:600">“${esc(ex.en)}”</div>
+        </div>
+
+        <div id="gsent-tray" class="lab-tray ${grind.sentSolved ? 'is-solved' : ''}">
+          ${grind.sentPlaced.length
+            ? grind.sentPlaced.map((t, pi) => `<button type="button" data-gtray="${pi}" class="stock-btn stock-btn--compact is-active-filter hanzi" style="font-size:var(--text-lg)">${esc(t.text)}</button>`).join('')
+            : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Assemble the Mandarin word order below...</span>'}
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:var(--space-xs);justify-content:center">
+          ${grind.sentPool.map((t) => `<button type="button" data-gpool="${t.id}" ${t.used || grind.sentSolved ? 'disabled' : ''} class="stock-btn hanzi" style="font-size:var(--text-lg);min-height:44px">${esc(t.text)}</button>`).join('')}
+        </div>
+
+        ${grind.sentSolved ? `<div class="tip-well"><strong class="hanzi">${esc(exText(ex))}</strong> (${esc(ex.py)})</div>` : ''}
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+          <div style="display:flex;gap:var(--space-xs)">
+            <button type="button" id="gsent-clear" class="stock-btn stock-btn--compact" ${grind.sentSolved ? 'disabled' : ''}>Clear</button>
+            <button type="button" id="gsent-peek" class="stock-btn stock-btn--compact" ${grind.sentSolved ? 'disabled' : ''}>Peek tile</button>
+          </div>
+          <button type="button" id="gsent-check" class="stock-btn stock-btn--primary" ${!grind.sentSolved && grind.sentPlaced.length < targetTokens.length ? 'disabled' : ''}>${grind.sentSolved ? 'Next card' : 'Check order'}</button>
+        </div>
+      </div>
+    `;
+
+    $('#gsent-hear').addEventListener('click', (e) => speakSentence(exText(ex), e.currentTarget));
+    $$('[data-gpool]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (grind.sentSolved) return;
+        const item = grind.sentPool.find((x) => x.id === Number(b.dataset.gpool));
+        if (!item || item.used) return;
+        item.used = true;
+        grind.sentPlaced.push(item);
+        HF.sfx.play('pop');
+        renderGrindSentenceCard(puz, targetTokens);
+      });
+    });
+    $$('[data-gtray]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (grind.sentSolved) return;
+        const removed = grind.sentPlaced.splice(Number(b.dataset.gtray), 1)[0];
+        if (removed) removed.used = false;
+        HF.sfx.play('tap');
+        renderGrindSentenceCard(puz, targetTokens);
+      });
+    });
+    $('#gsent-clear').addEventListener('click', () => {
+      if (grind.sentSolved) return;
+      grind.sentPlaced.forEach((x) => { x.used = false; });
+      grind.sentPlaced = [];
+      HF.sfx.play('tap');
+      renderGrindSentenceCard(puz, targetTokens);
+    });
+    $('#gsent-peek').addEventListener('click', () => {
+      if (grind.sentSolved) return;
+      const wanted = targetTokens[grind.sentPlaced.length];
+      const match = grind.sentPool.find((x) => !x.used && x.text === wanted);
+      if (match) {
+        match.used = true;
+        grind.sentPlaced.push(match);
+        HF.sfx.play('reveal');
+        renderGrindSentenceCard(puz, targetTokens);
+      }
+    });
+    $('#gsent-check').addEventListener('click', (e) => {
+      if (grind.sentSolved) {
+        advanceGrindStep(false);
+        return;
+      }
+      const attempt = grind.sentPlaced.map((x) => x.text).join('');
+      if (attempt === targetTokens.join('')) {
+        grind.sentSolved = true;
+        grind.answered = true;
+        grind.right++;
+        grind.combo++;
+        if (grind.combo > grind.maxCombo) grind.maxCombo = grind.combo;
+        grind.xpEarned += 20;
+        const res = HF.engine.recordReview(w.id, true, 20);
+        if (res.leveledWord && !grind.promotedWords.some((x) => x.id === w.id)) grind.promotedWords.push(w);
+        handleBadges(res.newBadges);
+        HF.sfx.play('mastered');
+        const c = elementCenter(e.currentTarget);
+        spawnFloat('+20 XP', c.x, c.y, 'var(--color-mint-deep)');
+        spawnBurst(c.x, c.y);
+        updateGrindHUD();
+        refreshHeader();
+        speakSentence(exText(ex), null);
+        renderGrindSentenceCard(puz, targetTokens);
+      } else {
+        grind.wrong++;
+        grind.combo = 0;
+        HF.sfx.play('wrong');
+        $('#gsent-tray').classList.add('anim-wrong');
+        updateGrindHUD();
+        showToast('Not quite that word order. Tap tiles to adjust.', 'puzzle', 'error');
+      }
+    });
+  }
+
+  function submitGrindOption(chosenId, btnEl) {
+    if (!grind || grind.answered || !grind.current) return;
+    grind.answered = true;
+    const step = grind.current;
+    const w = step.word;
+    const ok = chosenId === w.id;
+    const card = $('#grind-challenge-card');
+
+    $$('[data-gopt-id]').forEach((b) => {
+      b.disabled = true;
+      const bid = Number(b.dataset.goptId);
+      if (bid === w.id) b.classList.add('is-correct');
+      else if (bid === chosenId && !ok) b.classList.add('is-wrong');
+      else b.classList.add('is-dimmed');
+    });
+
+    if (ok) {
+      grind.combo++;
+      if (grind.combo > grind.maxCombo) grind.maxCombo = grind.combo;
+      HF.engine.updateBestCombo(grind.combo);
+      grind.right++;
+      const xpGain = 12 + Math.min(18, (grind.combo - 1) * 3);
+      grind.xpEarned += xpGain;
+      const res = HF.engine.recordReview(w.id, true, xpGain);
+      if (res.leveledWord && !grind.promotedWords.some((x) => x.id === w.id)) grind.promotedWords.push(w);
+      handleBadges(res.newBadges);
+      HF.sfx.play('correct', { combo: grind.combo });
+      if (card) card.classList.add('anim-correct');
+      const pos = elementCenter(btnEl);
+      spawnFloat(`+${xpGain} XP${grind.combo >= 2 ? ` (${grind.combo}x)` : ''}`, pos.x, pos.y, 'var(--color-mint-deep)');
+      spawnBurst(pos.x, pos.y);
+    } else {
+      grind.combo = 0;
+      grind.wrong++;
+      grind.xpEarned += 3;
+      const res = HF.engine.recordReview(w.id, false, 3);
+      handleBadges(res.newBadges);
+      HF.sfx.play('wrong');
+      if (card) card.classList.add('anim-wrong');
+      // Schedule immediate Leech Rescue 3 cards later during Endless Grind!
+      if (grind.runKind === 'endless' && !grind.leechQueue.some((l) => l.word.id === w.id)) {
+        grind.leechQueue.push({ word: w, minCardIdx: grind.count + 3, retries: 1 });
+      }
+    }
+
+    if (step.kind === 'cloze' && $('#gcloze-slot')) {
+      const slot = $('#gcloze-slot');
+      slot.textContent = wText(w);
+      slot.classList.add('filled');
+    }
+    if ($('#gear-contour-reveal')) $('#gear-contour-reveal').classList.remove('is-hidden');
+
+    updateGrindHUD();
+    refreshHeader();
+
+    if (step.kind === 'cloze' && step.ex) setTimeout(() => speakSentence(exText(step.ex), null), 180);
+    else if (step.kind === 'meaning2hanzi') setTimeout(() => speakWord(w, null, false), 180);
+
+    const fb = $('#grind-feedback');
+    if (fb) {
+      fb.style.border = `1px solid ${ok ? 'var(--color-mint-deep)' : 'var(--color-error)'}`;
+      const u0 = w.usage && w.usage[0];
+      fb.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-xs)">
+          <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-xs)">
+            <span style="font-size:var(--text-sm);font-weight:600;color:${ok ? 'var(--color-mint-deep)' : 'var(--color-error)'}">${ok ? 'Correct.' : 'Queued for re-lock:'}</span>
+            <span class="hanzi" style="font-size:var(--text-lg);font-weight:700">${esc(wText(w))}</span>
+            <span>${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</span>
+            <span style="font-size:var(--text-xs);color:var(--color-muted)">(${esc(w.meaning)})</span>
+          </div>
+          <button type="button" id="gfb-speak" class="stock-btn stock-btn--compact">${svg('volume', 14)}<span>Hear</span></button>
+        </div>
+        ${u0 ? `<div style="font-size:var(--text-xs);color:var(--color-ink-2)">Usage: <strong class="hanzi">${esc(useText(u0))}</strong> (${esc(u0.py)}) means ${esc(u0.m)}</div>` : ''}
+        <div style="display:flex;justify-content:flex-end">
+          <button type="button" id="btn-grind-next" class="stock-btn stock-btn--primary">Next card</button>
+        </div>
+      `;
+      fb.classList.remove('is-hidden');
+      $('#gfb-speak').addEventListener('click', () => speakWord(w, $('#gfb-speak'), false));
+      $('#btn-grind-next').addEventListener('click', () => {
+        HF.sfx.play('flip');
+        advanceGrindStep(false);
+      });
+    }
+
+    if (ok && roadmapState.autoAdvance) {
+      grindAutoTimer = setTimeout(() => {
+        if (grind && grind.answered && !grind.finished) advanceGrindStep(false);
+      }, 950);
+    }
+  }
+
+  function renderGrindSummary() {
+    if (!grind) return;
+    pauseGrindTimers();
+    grind.finished = true;
+
+    const attempts = grind.right + grind.wrong;
+    const acc = attempts > 0 ? Math.round((grind.right / attempts) * 100) : 100;
+    const isBoss = grind.runKind === 'boss';
+    const bossPassed = isBoss && acc >= 80;
+    const bonusXp = isBoss ? (bossPassed ? 80 : 20) : grind.runKind === 'node' ? 35 : 0;
+
+    if (attempts > 0 || bonusXp > 0) {
+      const ck = HF.engine.recordGrindCheckpoint({
+        scope: grind.label,
+        right: grind.right,
+        wrong: grind.wrong,
+        xpEarned: grind.xpEarned + bonusXp,
+        bonusXp,
+        maxCombo: grind.maxCombo,
+        durationSec: Math.max(1, grind.elapsedSec),
+      });
+      handleBadges(ck.newBadges);
+    }
+    grind.xpEarned += bonusXp;
+    refreshHeader();
+    HF.sfx.play(bossPassed || !isBoss ? 'complete' : 'blitzEnd');
+
+    const prog = HF.engine.getRoadmapProgress(HF.VOCAB);
+    const nextNode = prog.recommendedNode;
+    const stage = $('#grind-card-stage');
+
+    let primaryCta = `<button type="button" id="gs-back-rm" class="stock-btn stock-btn--primary">Back to Roadmap</button>`;
+    let secondaryCta = `<button type="button" id="gs-keep-grinding" class="stock-btn stock-btn--mint">Continue Endless Marathon</button>`;
+
+    if (grind.runKind === 'node' && nextNode) {
+      primaryCta = `<button type="button" id="gs-next-node" class="stock-btn stock-btn--primary">Continue to ${esc(nextNode.title)}</button>`;
+    } else if (isBoss && !bossPassed) {
+      primaryCta = `<button type="button" id="gs-retry-boss" class="stock-btn stock-btn--primary">Retry Boss Checkpoint</button>`;
+    } else if (isBoss && bossPassed && nextNode) {
+      primaryCta = `<button type="button" id="gs-next-node" class="stock-btn stock-btn--primary">Advance to ${esc(nextNode.title)}</button>`;
+    }
+
+    stage.innerHTML = `
+      <div class="paper-sheet stack-md modal-pop" style="text-align:center">
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;margin-inline:auto;border-radius:var(--radius-stock);background-color:var(--color-accent);border:1px solid var(--color-accent-deep);color:var(--color-ink)">
+          ${svg(isBoss ? 'shield' : 'trophy', 28)}
+        </div>
+        <div class="stack-xs" style="align-items:center">
+          <span class="pill-badge ${isBoss ? (bossPassed ? 'pill-badge--mint' : 'pill-badge--coral') : 'pill-badge--mint'}">${isBoss ? (bossPassed ? 'Boss checkpoint passed' : 'Need 80% to pass') : grind.runKind === 'endless' ? 'Marathon saved' : 'Unit complete'}</span>
+          <h2 style="font-size:var(--text-2xl)">${esc(grind.label)}</h2>
+          <p style="font-size:var(--text-sm);color:var(--color-muted)">Time studied: ${formatDurationClock(grind.elapsedSec)}. Overall corpus mastery: ${prog.stages.mastered} / ${prog.totalVocab} words.</p>
+        </div>
+
+        <div class="stat-strip" style="max-width:520px;width:100%;margin-inline:auto">
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-mint-deep)">+${grind.xpEarned}</div>
+            <div class="stat-lbl">XP earned</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-accent-2)">${acc}%</div>
+            <div class="stat-lbl">Accuracy</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-ink)">${grind.right + grind.wrong}</div>
+            <div class="stat-lbl">Answers</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val viz-num" style="color:var(--color-accent-3)">${grind.maxCombo}x</div>
+            <div class="stat-lbl">Max combo</div>
+          </div>
+        </div>
+
+        ${grind.promotedWords.length ? `
+          <div class="stack-xs">
+            <div style="font-size:var(--text-xs);font-weight:600;color:var(--color-muted)">Words promoted this session (${grind.promotedWords.length})</div>
+            <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:var(--space-xs)">
+              ${grind.promotedWords.slice(0, 14).map((w) => `<span class="pill-badge pill-badge--mint"><span class="hanzi">${esc(wText(w))}</span> ${esc(w.pinyin)}</span>`).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:var(--space-sm);padding-top:var(--space-xs)">
+          ${primaryCta}
+          ${secondaryCta}
+          ${grind.runKind !== 'endless' ? '<button type="button" id="gs-back-rm-sec" class="stock-btn">Roadmap overview</button>' : ''}
+        </div>
+      </div>
+    `;
+
+    if ($('#gs-next-node') && nextNode) {
+      $('#gs-next-node').addEventListener('click', () => startRoadmapNode(nextNode.id));
+    }
+    if ($('#gs-retry-boss')) {
+      $('#gs-retry-boss').addEventListener('click', () => startBossCheckpoint(grind.phaseId));
+    }
+    if ($('#gs-keep-grinding')) {
+      $('#gs-keep-grinding').addEventListener('click', () => startEndlessGrind('marathon', 'Adaptive Marathon'));
+    }
+    if ($('#gs-back-rm')) {
+      $('#gs-back-rm').addEventListener('click', () => exitGrindSession(false));
+    }
+    if ($('#gs-back-rm-sec')) {
+      $('#gs-back-rm-sec').addEventListener('click', () => exitGrindSession(false));
+    }
+  }
+
+  function exitGrindSession(showRecap = false) {
+    if (showRecap && grind && !grind.finished && (grind.right + grind.wrong) > 0) {
+      renderGrindSummary();
+      return;
+    }
+    pauseGrindTimers();
+    HF.speech.stop();
+    HF.sfx.play('tap');
+    grind = null;
+    $('#grind-session').classList.add('is-hidden');
+    $('#roadmap-overview').classList.remove('is-hidden');
+    renderRoadmapView();
+  }
+
   /* ---------- Event Wiring & Boot ---------- */
   function boot() {
     if (!Array.isArray(HF.VOCAB) || !HF.VOCAB.length) {
@@ -2221,6 +3301,8 @@
       refreshHeader();
       if (activeTab === 'flow' && !flow) renderFlowDashboard();
       else if (activeTab === 'flow' && flow) renderFlowStep();
+      else if (activeTab === 'roadmap' && !grind) renderRoadmapView();
+      else if (activeTab === 'roadmap' && grind && !grind.finished) renderGrindCard();
       else if (activeTab === 'atlas') renderAtlas();
       else if (activeTab === 'lab') renderLab();
       else if (activeTab === 'analytics') renderAnalyticsView();
@@ -2423,6 +3505,19 @@
 
     $('#btn-lab-next').addEventListener('click', nextLabPuzzle);
     $('#lab-tier').addEventListener('change', nextLabPuzzle);
+    if ($('#btn-open-roadmap')) {
+      $('#btn-open-roadmap').addEventListener('click', () => switchTab('roadmap'));
+    }
+    if ($('#btn-exit-grind')) {
+      $('#btn-exit-grind').addEventListener('click', () => exitGrindSession(true));
+    }
+    if ($('#btn-grind-auto')) {
+      $('#btn-grind-auto').addEventListener('click', () => {
+        roadmapState.autoAdvance = !roadmapState.autoAdvance;
+        HF.sfx.play('tap');
+        updateGrindHUD();
+      });
+    }
 
     document.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -2469,6 +3564,21 @@
           const sp = $('#spark-speak') || $('#ear-play-btn') || $('#snap-speak-btn');
           if (sp) sp.click();
         }
+      } else if (activeTab === 'roadmap' && grind && !grind.finished) {
+        if (['1', '2', '3', '4'].includes(e.key) && !grind.answered) {
+          const btn = $(`[data-gopt-idx="${Number(e.key) - 1}"]`);
+          if (btn) btn.click();
+        } else if (e.key === 'Enter') {
+          const nextBtn = $('#btn-grind-next') || $('#btn-gspark-next') || $('#gsent-check');
+          if (nextBtn && !nextBtn.disabled) nextBtn.click();
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          const sp = $('#gspark-speak') || $('#gear-play-btn') || $('#gsnap-speak-btn') || $('#gsent-hear');
+          if (sp) sp.click();
+        } else if (e.key === 'a' || e.key === 'A') {
+          const ab = $('#btn-grind-auto');
+          if (ab) ab.click();
+        }
       } else if (activeTab === 'arcade' && blitz && blitz.active) {
         if (['1', '2', '3', '4'].includes(e.key)) {
           const btn = $(`[data-bidx="${Number(e.key) - 1}"]`);
@@ -2497,6 +3607,7 @@
         refreshHeader();
         updateAuthUI(st || (HF.cloud.getStatus && HF.cloud.getStatus()));
         if (activeTab === 'flow' && !flow) renderFlowDashboard();
+        else if (activeTab === 'roadmap' && !grind) renderRoadmapView();
         else if (activeTab === 'atlas') renderAtlas();
         else if (activeTab === 'analytics') renderAnalyticsView();
         else if (activeTab === 'arcade' && (!blitz || !blitz.active)) renderArcadeLobby();

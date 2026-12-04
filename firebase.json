@@ -1,0 +1,37 @@
+{
+  "hosting": {
+    "site": "hanziflow-1000",
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "firestore.rules",
+      "firestore.indexes.json",
+      "README.md"
+    ]
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "HanziFlow 1000",
+        "supportEmail": "sutejodaven@gmail.com",
+        "authorizedRedirectUris": [
+          "https://boya-chinese-tones-ds26.firebaseapp.com/__/auth/handler",
+          "https://boya-chinese-tones-ds26.web.app/__/auth/handler",
+          "https://hanziflow-1000.web.app/__/auth/handler",
+          "https://hanziflow-1000.firebaseapp.com/__/auth/handler",
+          "http://localhost:5000"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json",
+    "edition": "enterprise",
+    "database": "hanziflow",
+    "location": "asia-southeast1"
+  }
+}

@@ -1174,10 +1174,155 @@ body {
   transition: transform var(--dur-short) var(--ease-out);
 }
 
+/* ---------- Mastery Roadmap & Endless Grind ---------- */
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.stage-card {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-stock);
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.pace-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.pace-card {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-stock);
+  background-color: var(--color-card);
+  border: var(--rule-hair) solid var(--color-rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.grind-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-stock);
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+
+.phase-card {
+  background-color: var(--color-card);
+  background-image: var(--grain), var(--fibre);
+  border-radius: var(--radius-card);
+  border: var(--rule-hair) solid var(--color-rule);
+  box-shadow: 0 5px 0 0 var(--color-edge);
+  padding: var(--space-md);
+}
+
+.phase-toggle {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.node-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+}
+
+.node-tile {
+  --edge: 4px;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-stock);
+  border: var(--rule-hair) solid var(--color-rule);
+  background-color: var(--color-paper);
+  background-image: var(--grain);
+  box-shadow: 0 var(--edge) 0 0 var(--color-edge);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  transition: translate var(--dur-micro) var(--ease-snap), box-shadow var(--dur-micro) var(--ease-snap);
+}
+
+.node-tile.is-next {
+  border-color: var(--color-accent-deep);
+  background-color: var(--color-card);
+  box-shadow: 0 4px 0 0 var(--color-accent-deep);
+}
+
+.node-tile.is-cleared {
+  border-color: var(--color-accent-2);
+  background-color: var(--color-card);
+}
+
+.node-tile.is-mastered {
+  border-color: var(--color-mint-deep);
+  background-color: var(--color-success-bg);
+}
+
+.node-preview {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boss-banner {
+  margin-top: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-stock);
+  border: var(--rule-hair) solid var(--color-accent-deep);
+  background-color: var(--color-paper-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.boss-banner.is-mastered {
+  border-color: var(--color-mint-deep);
+  background-color: var(--color-success-bg);
+}
+
+.grind-hud {
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-card);
+  border-radius: var(--radius-stock);
+  border: var(--rule-hair) solid var(--color-rule);
+  box-shadow: 0 4px 0 0 var(--color-edge);
+}
+
 /* ---------- Responsive Breakpoints ---------- */
 @media (max-width: 60rem) {
   .bench-grid { grid-template-columns: minmax(0, 1fr); }
-  .chapters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chapters-grid,
+  .stage-grid,
+  .node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pace-grid { grid-template-columns: minmax(0, 1fr); }
   .atlas-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analytics-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -1185,6 +1330,8 @@ body {
 @media (max-width: 40rem) {
   .header-inner { padding: var(--space-sm) var(--gutter); }
   .chapters-grid,
+  .stage-grid,
+  .node-grid,
   .atlas-grid,
   .options-grid,
   .usage-grid { grid-template-columns: minmax(0, 1fr); }

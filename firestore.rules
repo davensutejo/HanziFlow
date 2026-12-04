@@ -1,0 +1,422 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — HanziFlow 1000
+// Project: boya-chinese-tones-ds26 | Database: hanziflow (Enterprise Edition)
+// ===============================================================
+//
+// All user data is strictly isolated under /users/{userId} and requires
+// Firebase Authentication with request.auth.uid == userId for all access.
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Operations: read, create, update (delete explicitly denied)
+// Fields (18 required & only allowed):
+//   - uid: string (required, immutable, must equal userId and request.auth.uid)
+//   - displayName: string (required, max 80 chars)
+//   - email: string (required, max 160 chars, empty string or valid email format)
+//   - script: string (required, 'simp' or 'trad')
+//   - dailyGoal: int (required, 5..50)
+//   - xp: int (required, >= 0)
+//   - bestCombo: int (required, >= 0)
+//   - bestBlitz: int (required, >= 0)
+//   - flowsDone: int (required, >= 0)
+//   - labsDone: int (required, >= 0)
+//   - streakCount: int (required, >= 0)
+//   - streakLastDate: string (required, max 16 chars)
+//   - todayDate: string (required, max 16 chars)
+//   - todayReviews: int (required, >= 0)
+//   - todayXp: int (required, >= 0)
+//   - badges: list<string> (required, max 20 items, each string 1..40 chars)
+//   - createdAt: timestamp (required, immutable after create)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{userId}/wordProgress
+// Document ID: {wordId} (matches ^[1-9][0-9]{0,2}$, integer range 1..846)
+// Operations: read, create, update, delete by owner
+// Fields (16 required & only allowed):
+//   - wordId: int (required, immutable, 1..846, must equal int(wordId))
+//   - rank: int (required, 1..1000)
+//   - simp: string (required, 1..16 chars)
+//   - topic: string (required, 1..48 chars)
+//   - pos: string (required, 1..40 chars)
+//   - chapter: int (required, 1..9)
+//   - tones: list<int> (required, 1..6 items, each int 1..5)
+//   - box: int (required, 0..5)
+//   - status: string (required, in ['new', 'learning', 'familiar', 'mastered'])
+//   - right: int (required, >= 0)
+//   - wrong: int (required, >= 0)
+//   - accuracy: number (required, 0..100)
+//   - due: number (required, 0..8640000000000000)
+//   - lastSeen: number (required, 0..8640000000000000)
+//   - starred: bool (required)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{userId}/sessions
+// Document ID: {sessionId}
+// Operations: read, create, delete by owner (update denied: immutable analytics history)
+// Fields (11 required & only allowed):
+//   - mode: string (required, in ['flow', 'blitz', 'lab', 'deck'])
+//   - scope: string (required, max 64 chars)
+//   - date: string (required, YYYY-MM-DD matching ^\d{4}-\d{2}-\d{2}$)
+//   - right: int (required, >= 0)
+//   - wrong: int (required, >= 0)
+//   - accuracy: number (required, 0..100)
+//   - score: int (required, >= 0)
+//   - maxCombo: int (required, >= 0)
+//   - xp: int (required, >= 0)
+//   - durationSec: int (required, >= 0)
+//   - createdAt: timestamp (required)
+//
+// Subcollection: users/{userId}/dailyStats
+// Document ID: {date} (YYYY-MM-DD matching ^\d{4}-\d{2}-\d{2}$)
+// Operations: read, create, update by owner (delete explicitly denied)
+// Fields (7 required & only allowed):
+//   - date: string (required, immutable, must equal {date} doc ID)
+//   - reviews: int (required, >= 0)
+//   - right: int (required, >= 0)
+//   - wrong: int (required, >= 0)
+//   - xp: int (required, >= 0)
+//   - sessions: int (required, >= 0)
+//   - updatedAt: timestamp (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request comes from an authenticated Firebase user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the userId path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure UID field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate all required fields exist on the resulting document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields (strict schema, no pollution)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields remain unchanged on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string type and character length bounds
+    function validStringLength(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    // Validate non-negative integer
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    // Validate integer within inclusive [minVal, maxVal] bounds
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // Validate number (int or float) within inclusive [minVal, maxVal] bounds
+    // Bounded checks reject IEEE-754 NaN and Infinity
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate YYYY-MM-DD calendar date format (^\d{4}-\d{2}-\d{2}$ with valid month/day digits)
+    function isValidYmdDate(dateStr) {
+      return dateStr is string &&
+             dateStr.size() == 10 &&
+             dateStr.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$");
+    }
+
+    // Validate wordId document ID: matches ^[1-9][0-9]{0,2}$ and integer value 1..846
+    function isValidWordId(wordId) {
+      return wordId is string &&
+             wordId.size() >= 1 &&
+             wordId.size() <= 3 &&
+             wordId.matches("^[1-9][0-9]{0,2}$") &&
+             int(wordId) >= 1 &&
+             int(wordId) <= 846;
+    }
+
+    // Deep list inspection for a single badge entry
+    function isValidBadgeItem(badges, idx) {
+      return idx >= badges.size() ||
+             validStringLength(badges[idx], 1, 40);
+    }
+
+    // Validate badges list: <= 20 entries, every entry a non-empty string <= 40 chars
+    function isValidBadgeList(badges) {
+      return badges is list &&
+             badges.size() <= 20 &&
+             isValidBadgeItem(badges, 0) &&
+             isValidBadgeItem(badges, 1) &&
+             isValidBadgeItem(badges, 2) &&
+             isValidBadgeItem(badges, 3) &&
+             isValidBadgeItem(badges, 4) &&
+             isValidBadgeItem(badges, 5) &&
+             isValidBadgeItem(badges, 6) &&
+             isValidBadgeItem(badges, 7) &&
+             isValidBadgeItem(badges, 8) &&
+             isValidBadgeItem(badges, 9) &&
+             isValidBadgeItem(badges, 10) &&
+             isValidBadgeItem(badges, 11) &&
+             isValidBadgeItem(badges, 12) &&
+             isValidBadgeItem(badges, 13) &&
+             isValidBadgeItem(badges, 14) &&
+             isValidBadgeItem(badges, 15) &&
+             isValidBadgeItem(badges, 16) &&
+             isValidBadgeItem(badges, 17) &&
+             isValidBadgeItem(badges, 18) &&
+             isValidBadgeItem(badges, 19);
+    }
+
+    // Deep list inspection for a single Mandarin tone entry (1..5)
+    function isValidToneItem(tones, idx) {
+      return idx >= tones.size() ||
+             isIntInRange(tones[idx], 1, 5);
+    }
+
+    // Validate tones list: 1..6 integer entries in range 1..5
+    function isValidToneList(tones) {
+      return tones is list &&
+             tones.size() >= 1 &&
+             tones.size() <= 6 &&
+             isValidToneItem(tones, 0) &&
+             isValidToneItem(tones, 1) &&
+             isValidToneItem(tones, 2) &&
+             isValidToneItem(tones, 3) &&
+             isValidToneItem(tones, 4) &&
+             isValidToneItem(tones, 5);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      let allowedKeys = [
+        'uid',
+        'displayName',
+        'email',
+        'script',
+        'dailyGoal',
+        'xp',
+        'bestCombo',
+        'bestBlitz',
+        'flowsDone',
+        'labsDone',
+        'streakCount',
+        'streakLastDate',
+        'todayDate',
+        'todayReviews',
+        'todayXp',
+        'badges',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(allowedKeys) &&
+             hasOnlyAllowedFields(allowedKeys) &&
+             data.uid is string && data.uid == userId &&
+             validStringLength(data.displayName, 0, 80) &&
+             validStringLength(data.email, 0, 160) &&
+             (data.email == '' || isValidEmail(data.email)) &&
+             data.script is string && data.script in ['simp', 'trad'] &&
+             isIntInRange(data.dailyGoal, 5, 50) &&
+             isNonNegativeInt(data.xp) &&
+             isNonNegativeInt(data.bestCombo) &&
+             isNonNegativeInt(data.bestBlitz) &&
+             isNonNegativeInt(data.flowsDone) &&
+             isNonNegativeInt(data.labsDone) &&
+             isNonNegativeInt(data.streakCount) &&
+             validStringLength(data.streakLastDate, 0, 16) &&
+             validStringLength(data.todayDate, 0, 16) &&
+             isNonNegativeInt(data.todayReviews) &&
+             isNonNegativeInt(data.todayXp) &&
+             isValidBadgeList(data.badges) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidWordProgress(data, wordId) {
+      let allowedKeys = [
+        'wordId',
+        'rank',
+        'simp',
+        'topic',
+        'pos',
+        'chapter',
+        'tones',
+        'box',
+        'status',
+        'right',
+        'wrong',
+        'accuracy',
+        'due',
+        'lastSeen',
+        'starred',
+        'updatedAt'
+      ];
+      return hasRequiredFields(allowedKeys) &&
+             hasOnlyAllowedFields(allowedKeys) &&
+             isIntInRange(data.wordId, 1, 846) &&
+             data.wordId == int(wordId) &&
+             isIntInRange(data.rank, 1, 1000) &&
+             validStringLength(data.simp, 1, 16) &&
+             validStringLength(data.topic, 1, 48) &&
+             validStringLength(data.pos, 1, 40) &&
+             isIntInRange(data.chapter, 1, 9) &&
+             isValidToneList(data.tones) &&
+             isIntInRange(data.box, 0, 5) &&
+             data.status is string && data.status in ['new', 'learning', 'familiar', 'mastered'] &&
+             isNonNegativeInt(data.right) &&
+             isNonNegativeInt(data.wrong) &&
+             isNumberInRange(data.accuracy, 0, 100) &&
+             isNumberInRange(data.due, 0, 8640000000000000) &&
+             isNumberInRange(data.lastSeen, 0, 8640000000000000) &&
+             data.starred is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      let allowedKeys = [
+        'mode',
+        'scope',
+        'date',
+        'right',
+        'wrong',
+        'accuracy',
+        'score',
+        'maxCombo',
+        'xp',
+        'durationSec',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowedKeys) &&
+             hasOnlyAllowedFields(allowedKeys) &&
+             data.mode is string && data.mode in ['flow', 'blitz', 'lab', 'deck'] &&
+             validStringLength(data.scope, 0, 64) &&
+             isValidYmdDate(data.date) &&
+             isNonNegativeInt(data.right) &&
+             isNonNegativeInt(data.wrong) &&
+             isNumberInRange(data.accuracy, 0, 100) &&
+             isNonNegativeInt(data.score) &&
+             isNonNegativeInt(data.maxCombo) &&
+             isNonNegativeInt(data.xp) &&
+             isNonNegativeInt(data.durationSec) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidDailyStats(data, date) {
+      let allowedKeys = [
+        'date',
+        'reviews',
+        'right',
+        'wrong',
+        'xp',
+        'sessions',
+        'updatedAt'
+      ];
+      return hasRequiredFields(allowedKeys) &&
+             hasOnlyAllowedFields(allowedKeys) &&
+             isValidYmdDate(data.date) &&
+             data.date == date &&
+             isNonNegativeInt(data.reviews) &&
+             isNonNegativeInt(data.right) &&
+             isNonNegativeInt(data.wrong) &&
+             isNonNegativeInt(data.xp) &&
+             isNonNegativeInt(data.sessions) &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Match Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Private user profile & gamification state (contains PII: email, displayName)
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+                       isValidUser(request.resource.data, userId);
+      allow delete: if false;
+
+      // Per-word FSRS progress records (wordId: 1..846)
+      match /wordProgress/{wordId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidWordId(wordId) &&
+                         isValidWordProgress(request.resource.data, wordId);
+        allow update: if isOwner(userId) &&
+                         isValidWordId(wordId) &&
+                         areImmutableFieldsUnchanged(['wordId']) &&
+                         isValidWordProgress(request.resource.data, wordId);
+        allow delete: if isOwner(userId);
+      }
+
+      // Immutable session analytics log (owner can read, append, or clean up)
+      match /sessions/{sessionId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidSession(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      // Daily aggregated review and XP counters keyed by YYYY-MM-DD
+      match /dailyStats/{date} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidYmdDate(date) &&
+                         isValidDailyStats(request.resource.data, date);
+        allow update: if isOwner(userId) &&
+                         isValidYmdDate(date) &&
+                         areImmutableFieldsUnchanged(['date']) &&
+                         isValidDailyStats(request.resource.data, date);
+        allow delete: if false;
+      }
+    }
+
+    // Explicit default deny for all unmatched paths and collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
