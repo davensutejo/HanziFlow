@@ -12,6 +12,7 @@
   --color-paper: oklch(97% 0.012 95); --color-paper-2: oklch(94.5% 0.018 95); --color-paper-3: oklch(91% 0.022 95);
   --color-ink: oklch(20% 0.014 255); --color-ink-2: oklch(29% 0.014 255); --color-muted: oklch(45% 0.014 255);
   --color-rule: oklch(86% 0.018 95);
+  --color-border-ui: oklch(58% 0.02 88);
   --color-accent: oklch(87% 0.175 96); --color-accent-deep: oklch(72% 0.16 92); --color-accent-ink: oklch(20% 0.014 255);
   --color-accent-2: oklch(46% 0.17 250); --color-accent-2-bg: oklch(93% 0.04 250);
   --color-accent-3: oklch(52% 0.19 24); --color-accent-3-bg: oklch(94% 0.045 24);
@@ -33,6 +34,7 @@
   --font-body: var(--font-display);
   --font-hanzi: "Noto Sans SC", "Noto Sans TC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-outlier: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: var(--font-outlier);
   --radius-card: 24px; --radius-stock: 16px; --radius-input: 14px; --radius-pill: 999px; --rule-hair: 1px;
   --shadow-card: 0 2px 4px oklch(20% 0.014 255 / 0.07), 0 12px 24px -10px oklch(20% 0.014 255 / 0.16);
   --shadow-edge-rest: 0 5px 0 0 var(--color-edge);

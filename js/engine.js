@@ -50,14 +50,19 @@
   ];
 
   const STABILITY_DAYS = [0.2, 1, 3, 7, 18, 45];
+  const STATUS_RANK = { new: 0, learning: 1, familiar: 2, mastered: 3 };
 
   const GUEST_KEY = 'hanziflow_state_v1';
   const userKey = (uid) => `hanziflow_state_v1_${uid}`;
   let activeKey = GUEST_KEY;
 
-  function todayStr() {
-    const d = new Date();
+  function dateKeyFromMs(ms) {
+    const d = new Date(ms);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function todayStr() {
+    return dateKeyFromMs(Date.now());
   }
 
   function defaultState() {
@@ -75,6 +80,8 @@
       words: {},
       dailyHistory: {},
       recentSessions: [],
+      growthLog: [],
+      toneDaily: {},
     };
   }
 
@@ -86,6 +93,8 @@
     if (!out.streak || typeof out.streak !== 'object') out.streak = { count: 0, lastDate: '' };
     if (!out.dailyHistory || typeof out.dailyHistory !== 'object') out.dailyHistory = {};
     if (!Array.isArray(out.recentSessions)) out.recentSessions = [];
+    if (!Array.isArray(out.growthLog)) out.growthLog = [];
+    if (!out.toneDaily || typeof out.toneDaily !== 'object') out.toneDaily = {};
     if (!out.today || out.today.date !== todayStr()) {
       out.today = { date: todayStr(), reviews: 0, xp: 0 };
     }
@@ -109,6 +118,11 @@
       if (!wa) {
         mergedWords[wid] = wb;
       } else {
+        const histMap = new Map();
+        [...(Array.isArray(wa.history) ? wa.history : []), ...(Array.isArray(wb.history) ? wb.history : [])].forEach((h) => {
+          if (h && h.ts) histMap.set(h.ts, h);
+        });
+        const mergedHist = Array.from(histMap.values()).sort((x, y) => x.ts - y.ts).slice(-20);
         mergedWords[wid] = {
           box: Math.max(wa.box || 0, wb.box || 0),
           right: Math.max(wa.right || 0, wb.right || 0),
@@ -116,9 +130,35 @@
           due: (wa.lastSeen || 0) >= (wb.lastSeen || 0) ? (wa.due || wb.due || 0) : (wb.due || wa.due || 0),
           lastSeen: Math.max(wa.lastSeen || 0, wb.lastSeen || 0),
           starred: Boolean(wa.starred || wb.starred),
+          streak: (wa.lastSeen || 0) >= (wb.lastSeen || 0) ? (wa.streak || 0) : (wb.streak || 0),
+          bestStreak: Math.max(wa.bestStreak || 0, wb.bestStreak || 0),
+          lastPromotedAt: Math.max(wa.lastPromotedAt || 0, wb.lastPromotedAt || 0),
+          history: mergedHist,
         };
       }
     });
+
+    const toneDaily = {};
+    [a.toneDaily || {}, b.toneDaily || {}].forEach((src) => {
+      Object.keys(src).forEach((d) => {
+        if (!toneDaily[d]) toneDaily[d] = {};
+        Object.keys(src[d] || {}).forEach((tn) => {
+          const cur = toneDaily[d][tn] || { r: 0, w: 0 };
+          const inc = src[d][tn] || {};
+          toneDaily[d][tn] = {
+            r: Math.max(cur.r || 0, inc.r || 0),
+            w: Math.max(cur.w || 0, inc.w || 0),
+          };
+        });
+      });
+    });
+
+    const growthMap = new Map();
+    [...(Array.isArray(a.growthLog) ? a.growthLog : []), ...(Array.isArray(b.growthLog) ? b.growthLog : [])].forEach((g) => {
+      if (!g || !g.wordId) return;
+      growthMap.set(`${g.wordId}:${g.to}:${g.date || ''}`, g);
+    });
+    const growthLog = Array.from(growthMap.values()).sort((x, y) => (y.ts || 0) - (x.ts || 0)).slice(0, 120);
 
     const dailyHistory = Object.assign({}, a.dailyHistory || {});
     Object.keys(b.dailyHistory || {}).forEach((d) => {
@@ -156,6 +196,8 @@
       badges: Array.from(new Set([...(a.badges || []), ...(b.badges || [])])).slice(0, 20),
       words: mergedWords,
       dailyHistory,
+      toneDaily,
+      growthLog,
       recentSessions: [...(a.recentSessions || []), ...(b.recentSessions || [])]
         .sort((x, y) => (y.ts || 0) - (x.ts || 0))
         .slice(0, 30),
@@ -185,9 +227,9 @@
     d.xp += delta.xp || 0;
     d.sessions += delta.sessions || 0;
 
-    // Keep compact rolling 45-day window
+    // Keep 90-day window so the 84-day heatmap stays complete
     const keys = Object.keys(state.dailyHistory).sort();
-    while (keys.length > 45) {
+    while (keys.length > 90) {
       delete state.dailyHistory[keys.shift()];
     }
     return d;
@@ -198,9 +240,13 @@
     if (state.today.date !== t) {
       state.today = { date: t, reviews: 0, xp: 0 };
     }
+  }
+
+  function touchStudyStreak() {
+    ensureToday();
+    const t = todayStr();
     if (state.streak.lastDate !== t) {
-      const yesterday = new Date(Date.now() - DAY_MS);
-      const yStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+      const yStr = dateKeyFromMs(Date.now() - DAY_MS);
       if (state.streak.lastDate === yStr || state.streak.count === 0) {
         state.streak.count = (state.streak.count || 0) + 1;
       } else {
@@ -215,12 +261,16 @@
     return state.words[id] || { box: 0, right: 0, wrong: 0, due: 0, lastSeen: 0, starred: false };
   }
 
-  function getStatus(id) {
-    const r = getWordRecord(id);
-    if (r.box >= 4) return 'mastered';
-    if (r.box >= 2) return 'familiar';
-    if (r.box >= 1 || r.right + r.wrong > 0) return 'learning';
+  function statusFromRec(rec) {
+    if (!rec) return 'new';
+    if (rec.box >= 4) return 'mastered';
+    if (rec.box >= 2) return 'familiar';
+    if (rec.box >= 1 || (rec.right + rec.wrong) > 0) return 'learning';
     return 'new';
+  }
+
+  function getStatus(id) {
+    return statusFromRec(getWordRecord(id));
   }
 
   function getChapterForRank(rank) {
@@ -237,6 +287,26 @@
     return { xp: state.xp, leveledUp: getLevel().lv > prevLv, level: getLevel() };
   }
 
+  function recordToneAttempt(wordObj, isCorrect, persist = false) {
+    if (!wordObj) return;
+    if (!state.toneDaily || typeof state.toneDaily !== 'object') state.toneDaily = {};
+    const t = todayStr();
+    if (!state.toneDaily[t]) state.toneDaily[t] = {};
+    const rawTones = (HF.tones && HF.tones.getTones(wordObj.pinyin || '', [...String(wordObj.simp || '')].length)) || [];
+    Array.from(new Set(rawTones)).forEach((tn) => {
+      if (tn < 1 || tn > 5) return;
+      const key = String(tn);
+      if (!state.toneDaily[t][key]) state.toneDaily[t][key] = { r: 0, w: 0 };
+      if (isCorrect) state.toneDaily[t][key].r++;
+      else state.toneDaily[t][key].w++;
+    });
+    const keys = Object.keys(state.toneDaily).sort();
+    while (keys.length > 35) {
+      delete state.toneDaily[keys.shift()];
+    }
+    if (persist) save();
+  }
+
   function syncWordCloud(id, rec) {
     if (!HF.cloud || !HF.cloud.isSignedIn || !HF.cloud.isSignedIn()) return;
     const wordObj = findWord(id);
@@ -244,25 +314,48 @@
   }
 
   function recordReview(id, isCorrect, xpGain = 12) {
-    ensureToday();
+    touchStudyStreak();
     const now = Date.now();
     const t = todayStr();
-    const rec = Object.assign({ box: 0, right: 0, wrong: 0, due: 0, lastSeen: 0, starred: false }, state.words[id]);
+    const rec = Object.assign(
+      { box: 0, right: 0, wrong: 0, due: 0, lastSeen: 0, starred: false, streak: 0, bestStreak: 0, history: [] },
+      state.words[id]
+    );
+    const hadGradedAnswers = (rec.right || 0) + (rec.wrong || 0) > 0;
+    const prevStatus = hadGradedAnswers ? statusFromRec(rec) : 'new';
     const prevBox = rec.box;
     if (isCorrect) {
       rec.right++;
       rec.box = Math.min(5, rec.box + 1);
       const days = STABILITY_DAYS[rec.box] || 1;
       rec.due = now + days * DAY_MS;
+      rec.streak = (rec.streak || 0) + 1;
+      if (rec.streak > (rec.bestStreak || 0)) rec.bestStreak = rec.streak;
       state.today.reviews++;
     } else {
       rec.wrong++;
       rec.box = Math.max(1, rec.box - 1);
       rec.due = now + 10 * 60 * 1000;
+      rec.streak = 0;
       state.today.reviews++;
     }
     rec.lastSeen = now;
+    const hist = Array.isArray(rec.history) ? rec.history.slice(-19) : [];
+    hist.push({ ts: now, ok: Boolean(isCorrect), box: rec.box });
+    rec.history = hist;
+
+    const nextStatus = statusFromRec(rec);
+    if (isCorrect && STATUS_RANK[nextStatus] > STATUS_RANK[prevStatus]) {
+      rec.lastPromotedAt = now;
+      if (!Array.isArray(state.growthLog)) state.growthLog = [];
+      state.growthLog.unshift({ wordId: Number(id), from: prevStatus, to: nextStatus, ts: now, date: t });
+      if (state.growthLog.length > 120) state.growthLog.length = 120;
+    }
+
     state.words[id] = rec;
+    const wordObj = findWord(id);
+    recordToneAttempt(wordObj, isCorrect, false);
+
     const dayTotals = bumpDaily({ reviews: 1, right: isCorrect ? 1 : 0, wrong: isCorrect ? 0 : 1 });
     const xpRes = addXp(isCorrect ? xpGain : 3);
     const newBadges = checkBadges();
@@ -272,6 +365,33 @@
       HF.cloud.syncDailyStats(t, dayTotals);
     }
     return { rec, prevBox, leveledWord: rec.box > prevBox, xpRes, newBadges };
+  }
+
+  /**
+   * First exposure to a word (Spark card). Queues the word for first graded recall and grants
+   * exploration XP, but is NOT a graded answer: reviews, accuracy, streak, and growth stay untouched.
+   */
+  function introduceWord(id, xpGain = 5) {
+    ensureToday();
+    const now = Date.now();
+    const t = todayStr();
+    const rec = Object.assign({ box: 0, right: 0, wrong: 0, due: 0, lastSeen: 0, starred: false }, state.words[id]);
+    const prevBox = rec.box;
+    if (rec.box === 0) {
+      rec.box = 1;
+      rec.due = now + STABILITY_DAYS[0] * DAY_MS;
+    }
+    rec.lastSeen = now;
+    state.words[id] = rec;
+    const xpRes = addXp(xpGain);
+    const dayTotals = getDayEntry(t);
+    const newBadges = checkBadges();
+    save();
+    syncWordCloud(id, rec);
+    if (HF.cloud && HF.cloud.isSignedIn && HF.cloud.isSignedIn()) {
+      HF.cloud.syncDailyStats(t, dayTotals);
+    }
+    return { rec, prevBox, leveledWord: false, xpRes, newBadges };
   }
 
   function markKnown(id, known = true) {
@@ -376,10 +496,13 @@
     return a;
   }
 
-  function pickDistractors(target, pool, count = 3) {
-    const sameTopic = pool.filter((w) => w.id !== target.id && w.simp !== target.simp && w.topic === target.topic);
-    const nearby = pool.filter((w) => w.id !== target.id && w.simp !== target.simp && Math.abs(w.rank - target.rank) < 180);
-    const fallback = pool.filter((w) => w.id !== target.id && w.simp !== target.simp);
+  function pickDistractors(target, pool, count = 3, avoidText = '') {
+    // avoidText: context the learner can see (e.g. a cloze sentence); options already printed there would be giveaways
+    const ok = (w) => w.id !== target.id && w.simp !== target.simp &&
+      !(avoidText && (avoidText.includes(w.simp) || avoidText.includes(w.trad)));
+    const sameTopic = pool.filter((w) => ok(w) && w.topic === target.topic);
+    const nearby = pool.filter((w) => ok(w) && Math.abs(w.rank - target.rank) < 180);
+    const fallback = pool.filter(ok);
     const candidates = shuffle(sameTopic).concat(shuffle(nearby)).concat(shuffle(fallback));
     const chosen = [];
     const seenMeaning = new Set([target.meaning]);
@@ -395,26 +518,28 @@
   }
 
   function makeChallengeForWord(w, kind, allVocab) {
-    const distractors = pickDistractors(w, allVocab, 3);
-    const options = shuffle([w, ...distractors]);
-
     if (kind === 'cloze' && Array.isArray(w.ex)) {
-      const matchingEx = w.ex.find((e) => e.zh && e.zh.includes(w.simp) && e.tr && e.tr.includes(w.trad));
+      const usable = w.ex.filter((e) => e.zh && e.zh.includes(w.simp) && e.tr && e.tr.includes(w.trad));
+      // Spark cards display ex[0]; test with a different sentence when one exists so recall isn't just echo
+      const matchingEx = usable.find((e) => e !== w.ex[0]) || usable[0];
       if (matchingEx) {
+        const visible = `${matchingEx.zh.replace(w.simp, '')}|${matchingEx.tr.replace(w.trad, '')}`;
+        const distractors = pickDistractors(w, allVocab, 3, visible);
         return {
           kind: 'cloze',
           word: w,
           ex: matchingEx,
-          options,
+          options: shuffle([w, ...distractors]),
         };
       }
       kind = 'hanzi2meaning';
     }
 
+    const distractors = pickDistractors(w, allVocab, 3);
     return {
       kind,
       word: w,
-      options,
+      options: shuffle([w, ...distractors]),
     };
   }
 
@@ -438,6 +563,14 @@
     } else if (mode.startsWith('topic-')) {
       const topic = mode.slice(6);
       scoped = vocab.filter((w) => w.topic === topic);
+    } else if (mode.startsWith('tone-')) {
+      const targetTone = Number(mode.slice(5));
+      if (targetTone >= 1 && targetTone <= 5 && HF.tones) {
+        scoped = vocab.filter((w) => {
+          const ts = HF.tones.getTones(w.pinyin || '', [...String(w.simp || '')].length);
+          return ts.includes(targetTone);
+        });
+      }
     } else if (mode === 'starred') {
       scoped = vocab.filter((w) => getWordRecord(w.id).starred);
     } else if (mode === 'weak') {
@@ -487,7 +620,9 @@
     shuffle(scoped).forEach(pushWord);
 
     const steps = [];
-    const quizKinds = ['cloze', 'ear', 'hanzi2meaning', 'meaning2hanzi'];
+    const quizKinds = mode.startsWith('tone-')
+      ? ['ear', 'cloze', 'ear', 'hanzi2meaning']
+      : ['cloze', 'ear', 'hanzi2meaning', 'meaning2hanzi'];
     let kindIdx = 0;
 
     // Interleave Discovery Spark cards for brand-new words with active challenges!
@@ -526,13 +661,57 @@
   /**
    * Greedy dictionary-based Chinese sentence segmenter for the Sentence Builder Lab.
    */
-  function segmentSentence(sentence, preferSimp = true) {
+  // Everyday compounds that appear in the example sentences but sit outside the Top-1000 list.
+  // Without them the Lab splits words like 明天 or 飞机 into single-character tiles.
+  const EXTRA_WORDS = (
+    '明天 现在 周末 早上 出门 咖啡 下午 晚上 练习 外面 一下 城市 地铁 旅游 考试 下雨 休息 打算 夏天 准备 ' +
+    '下周 有点 习惯 衣服 意思 餐厅 记得 毕业 平时 医生 出发 地铁站 消息 坚持 爷爷 昨天 钥匙 上海 昨晚 担心 ' +
+    '机场 从小 学会 安静 随时 口语 紧张 免费 突然 桌子 超市 早起 秋天 散步 今晚 进步 遇到 书店 按时 奶奶 ' +
+    '水平 小说 方案 妹妹 上午 堵车 旅行 流利 晚饭 检查 风景 小学 跑步 星期 团队 帮忙 网上 提前 介绍 材料 ' +
+    '着急 口味 舒服 马上 起床 预报 天气预报 哥哥 行李 聊天 春天 飞机 分钟 便宜 弟弟 睡觉 牛奶 出差 顺利 太阳 ' +
+    '午饭 读书 保持 颜色 具体 漂亮 暖和 博物馆 公交 公交车 慢慢 苹果 课本 复习 凉快 感冒 咖啡馆 咖啡店 数学 ' +
+    '聪明 帮助 半天 野餐 联系 左右 留学 火锅 航班 放弃 有趣 差点 上课 文章 梦想 中午 仔细 气温 放心 味道 ' +
+    '看法 面包 旅客 高铁 冬天 准时 外语 出色 熬夜 风格 学期 生气 效率 年纪 困难 看见 热心 不然 饭馆 窗户 ' +
+    '面条 早饭 客人 现金 西瓜 垃圾 周五 饺子 夜市 关键 年级 小狗 门口 屋里 取消 有空 下雪 姐姐 英语 延误 ' +
+    '游客 遵守 日常 拍照 同事 蔬菜 发音 声调 忘记 房子 哪儿 房间 网站 医学 复杂 加班 收获 不用 打车 实用 ' +
+    '平安 雨伞 时光 合理 环保 优惠 确定 大衣 排队 同意 熟悉 本地 专门 照片 英文 衬衫 麻烦 交流 教材 误会 ' +
+    '特意 一致 发烧 参观 精彩 春节 优秀 期末 办公室'
+  ).split(' ');
+
+  let segDicts = null;
+  function getSegDicts() {
+    if (segDicts) return segDicts;
     const vocab = HF.VOCAB || [];
-    const dict = new Set();
+    const simp = new Set();
+    const trad = new Set();
+    const isPhrase = (s) => [...s].length >= 2 && /^[㐀-鿿]+$/.test(s);
+    const addPair = (s, t) => {
+      if (s && isPhrase(s)) simp.add(s);
+      if (t && isPhrase(t)) trad.add(t);
+    };
+    // Simplified -> Traditional character map learned from the parallel example sentences
+    const s2t = new Map();
     vocab.forEach((w) => {
-      const txt = preferSimp ? w.simp : w.trad;
-      if (txt) dict.add(txt);
+      addPair(w.simp, w.trad);
+      (w.usage || []).forEach((u) => {
+        const sp = String(u.p || '').split(/……|…|\.\.\./);
+        const tp = String(u.t || '').split(/……|…|\.\.\./);
+        sp.forEach((s, i) => addPair(s.trim(), (tp[i] || '').trim()));
+      });
+      (w.ex || []).forEach((e) => {
+        const a = [...(e.zh || '')];
+        const b = [...(e.tr || '')];
+        if (a.length === b.length) a.forEach((ch, i) => { if (!s2t.has(ch)) s2t.set(ch, b[i]); });
+      });
     });
+    EXTRA_WORDS.forEach((s) => addPair(s, [...s].map((ch) => s2t.get(ch) || ch).join('')));
+    segDicts = { simp, trad };
+    return segDicts;
+  }
+
+  function segmentSentence(sentence, preferSimp = true) {
+    const dicts = getSegDicts();
+    const dict = preferSimp ? dicts.simp : dicts.trad;
 
     // Clean trailing punctuation for tile assembly while keeping it separately
     const clean = sentence.trim().replace(/[。！？，、；：“”"!?,.]+$/g, '');
@@ -615,12 +794,13 @@
   }
 
   function recordLabSolved(meta = {}) {
-    ensureToday();
+    touchStudyStreak();
     state.labsDone = (state.labsDone || 0) + 1;
-    const d = bumpDaily({ sessions: 1, right: 1, wrong: Math.max(0, Number(meta.wrong) || 0) });
+    const wrong = Math.max(0, Number(meta.wrong) || 0);
+    state.today.reviews += 1 + wrong;
+    const d = bumpDaily({ sessions: 1, reviews: 1 + wrong, right: 1, wrong });
     const xpRes = addXp(20);
     const right = 1;
-    const wrong = Math.max(0, Number(meta.wrong) || 0);
     const accuracy = Math.round((right / (right + wrong)) * 100);
     const sess = pushSessionRecord({
       mode: 'lab',
@@ -641,13 +821,14 @@
 
   function recordFlowFinished(comboMax, meta = {}) {
     ensureToday();
+    const right = Math.max(0, Number(meta.right) || 0);
+    const wrong = Math.max(0, Number(meta.wrong) || 0);
+    const total = right + wrong;
+    if (total > 0) touchStudyStreak();
     state.flowsDone = (state.flowsDone || 0) + 1;
     if (comboMax > (state.bestCombo || 0)) state.bestCombo = comboMax;
     const d = bumpDaily({ sessions: 1 });
     const xpRes = addXp(30);
-    const right = Math.max(0, Number(meta.right) || 0);
-    const wrong = Math.max(0, Number(meta.wrong) || 0);
-    const total = right + wrong;
     const accuracy = total > 0 ? Math.round((right / total) * 100) : 100;
     const sess = pushSessionRecord({
       mode: 'flow',
@@ -674,6 +855,10 @@
     const right = Math.max(0, Number(meta.right) || 0);
     const total = Math.max(right, Number(meta.total) || 0);
     const wrong = Math.max(0, total - right);
+    if (total > 0) {
+      touchStudyStreak();
+      state.today.reviews += total;
+    }
     const accuracy = total > 0 ? Math.round((right / total) * 100) : 100;
     const d = bumpDaily({ sessions: 1, reviews: total, right, wrong });
     const xpRes = addXp(xpGain);
@@ -785,6 +970,8 @@
           right,
           wrong,
           accuracy: acc,
+          streak: r.streak || 0,
+          recentTrail: Array.isArray(r.history) ? r.history.slice(-5).map((h) => Boolean(h.ok)) : [],
         });
       }
     });
@@ -803,20 +990,177 @@
       avgAccuracy: tb.studied > 0 ? Math.round(tb.accSum / tb.studied) : 0,
     }));
 
-    const daily = [];
+    const nowMs = Date.now();
+    const goalTarget = Math.max(5, Number(state.dailyGoal) || 12);
     const hist = state.dailyHistory || {};
-    for (let i = 13; i >= 0; i--) {
-      const d = new Date(Date.now() - i * DAY_MS);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const rec = hist[key] || (state.today && state.today.date === key ? { reviews: state.today.reviews || 0, right: state.today.reviews || 0, wrong: 0, xp: state.today.xp || 0, sessions: 0 } : null);
-      daily.push({
+    const makeDayPoint = (daysAgo) => {
+      const ms = nowMs - daysAgo * DAY_MS;
+      const dObj = new Date(ms);
+      const key = dateKeyFromMs(ms);
+      const rec = hist[key] || null;
+      const right = rec ? (rec.right || 0) : 0;
+      const wrong = rec ? (rec.wrong || 0) : 0;
+      const answered = right + wrong;
+      const reviews = Math.max(answered, rec ? (rec.reviews || 0) : 0);
+      const xp = rec ? (rec.xp || 0) : 0;
+      const sessions = rec ? (rec.sessions || 0) : 0;
+      const accuracy = answered > 0 ? Math.round((right / answered) * 100) : null;
+      const ratio = goalTarget > 0 ? (answered / goalTarget) : 0;
+      const level = answered === 0 ? 0 : ratio >= 1 ? 4 : ratio >= 0.6 ? 3 : ratio >= 0.3 ? 2 : 1;
+      return {
         date: key,
-        reviews: rec ? (rec.reviews || 0) : 0,
-        right: rec ? (rec.right || 0) : 0,
-        wrong: rec ? (rec.wrong || 0) : 0,
-        xp: rec ? (rec.xp || 0) : 0,
-        sessions: rec ? (rec.sessions || 0) : 0,
+        weekday: (dObj.getDay() + 6) % 7,
+        reviews,
+        answered,
+        right,
+        wrong,
+        accuracy,
+        xp,
+        sessions,
+        goalHit: answered >= goalTarget,
+        level,
+      };
+    };
+
+    const daily = [];
+    for (let i = 13; i >= 0; i--) {
+      daily.push(makeDayPoint(i));
+    }
+
+    const heatmapDays = [];
+    let activeDays = 0;
+    let goalHits = 0;
+    for (let i = 83; i >= 0; i--) {
+      const pt = makeDayPoint(i);
+      if (pt.answered > 0) activeDays++;
+      if (pt.goalHit) goalHits++;
+      heatmapDays.push(pt);
+    }
+
+    // Honest current & longest streaks strictly from days with real graded answers
+    let currentStreak = 0;
+    let run = 0;
+    let longestStreak = 0;
+    heatmapDays.forEach((pt) => {
+      if (pt.answered > 0) {
+        run++;
+        if (run > longestStreak) longestStreak = run;
+      } else {
+        run = 0;
+      }
+    });
+    for (let i = heatmapDays.length - 1; i >= 0; i--) {
+      if (heatmapDays[i].answered > 0) {
+        currentStreak++;
+      } else if (i === heatmapDays.length - 1) {
+        continue; // today not answered yet still keeps yesterday's live streak
+      } else {
+        break;
+      }
+    }
+
+    // Weekly growth & 7-day accuracy comparison
+    const sumRange = (startAgo, endAgo) => {
+      let right = 0, wrong = 0, sessions = 0, xp = 0;
+      for (let i = startAgo; i <= endAgo; i++) {
+        const pt = makeDayPoint(i);
+        right += pt.right;
+        wrong += pt.wrong;
+        sessions += pt.sessions;
+        xp += pt.xp;
+      }
+      const answered = right + wrong;
+      return {
+        right,
+        wrong,
+        answered,
+        sessions,
+        xp,
+        accuracy: answered > 0 ? Math.round((right / answered) * 100) : null,
+      };
+    };
+    const thisWeek = sumRange(0, 6);
+    const prevWeek = sumRange(7, 13);
+    const accuracyDelta = (thisWeek.answered > 0 && prevWeek.answered > 0)
+      ? (thisWeek.accuracy - prevWeek.accuracy)
+      : null;
+
+    const weekStartMs = nowMs - 7 * DAY_MS;
+    const byId = new Map(vocab.map((v) => [v.id, v]));
+    const promoMap = new Map();
+    const recentLogs = (Array.isArray(state.growthLog) ? state.growthLog : [])
+      .filter((g) => g && g.ts >= weekStartMs && g.wordId);
+    // Process oldest -> newest so first `from` and latest `to` collapse cleanly per word
+    recentLogs.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach((g) => {
+      const prev = promoMap.get(g.wordId);
+      if (!prev) {
+        promoMap.set(g.wordId, { wordId: g.wordId, from: g.from, to: g.to, ts: g.ts, date: g.date });
+      } else {
+        prev.to = g.to;
+        prev.ts = g.ts;
+        prev.date = g.date;
+      }
+    });
+    const promotedWords = Array.from(promoMap.values())
+      .filter((p) => STATUS_RANK[p.to] > STATUS_RANK[p.from])
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+      .slice(0, 12)
+      .map((p) => {
+        const w = byId.get(Number(p.wordId));
+        const r = state.words[p.wordId] || {};
+        return Object.assign(p, {
+          rank: w ? w.rank : p.wordId,
+          simp: w ? w.simp : '',
+          trad: w ? w.trad : '',
+          pinyin: w ? w.pinyin : '',
+          meaning: w ? w.meaning : '',
+          right: r.right || 0,
+          wrong: r.wrong || 0,
+          streak: r.streak || 0,
+        });
       });
+
+    // 7-day rolling tone accuracy vs all-time baseline
+    const tDaily = state.toneDaily || {};
+    const recentToneTotals = { 1: { r: 0, w: 0 }, 2: { r: 0, w: 0 }, 3: { r: 0, w: 0 }, 4: { r: 0, w: 0 }, 5: { r: 0, w: 0 } };
+    for (let i = 0; i < 7; i++) {
+      const k = dateKeyFromMs(nowMs - i * DAY_MS);
+      const dayTones = tDaily[k];
+      if (!dayTones) continue;
+      [1, 2, 3, 4, 5].forEach((tn) => {
+        const cell = dayTones[String(tn)];
+        if (cell) {
+          recentToneTotals[tn].r += cell.r || 0;
+          recentToneTotals[tn].w += cell.w || 0;
+        }
+      });
+    }
+
+    const enrichedTones = [1, 2, 3, 4, 5].map((tn) => {
+      const b = toneBuckets[tn];
+      const allAttempts = (b.right || 0) + (b.wrong || 0);
+      const allAcc = allAttempts > 0 ? Math.round((b.right / allAttempts) * 100) : null;
+      const rc = recentToneTotals[tn];
+      const recentAttempts = rc.r + rc.w;
+      const recentAcc = recentAttempts > 0 ? Math.round((rc.r / recentAttempts) * 100) : null;
+      const trendDelta = (recentAttempts >= 3 && allAttempts >= 3) ? (recentAcc - allAcc) : null;
+      return Object.assign({}, b, {
+        allAttempts,
+        allAcc,
+        recentRight: rc.r,
+        recentWrong: rc.w,
+        recentAttempts,
+        recentAcc,
+        trendDelta,
+      });
+    });
+
+    const testedPrimary = enrichedTones.filter((x) => x.tone <= 4 && x.allAttempts >= 2);
+    const testedAny = testedPrimary.length ? testedPrimary : enrichedTones.filter((x) => x.allAttempts >= 2);
+    let weakestTone = null;
+    if (testedAny.length) {
+      testedAny.sort((a, b) => (a.allAcc - b.allAcc) || (b.wrong - a.wrong) || (a.tone - b.tone));
+      weakestTone = testedAny[0].tone;
     }
 
     const totalAttempts = totalRight + totalWrong;
@@ -833,14 +1177,76 @@
         due: stats.due,
         totalRight,
         totalWrong,
-        avgAccuracy: totalAttempts > 0 ? Math.round((totalRight / totalAttempts) * 100) : (studiedCount > 0 ? Math.round(studiedAccSum / studiedCount) : 0),
+        avgAccuracy: totalAttempts > 0 ? Math.round((totalRight / totalAttempts) * 100) : 0,
       },
       topics,
-      tones: [1, 2, 3, 4, 5].map((t) => toneBuckets[t]),
+      tones: enrichedTones,
+      weakestTone,
       chapters: chapterBuckets,
       weakWords: weakList.slice(0, 8),
       daily,
+      heatmap: {
+        days: heatmapDays,
+        activeDays,
+        goalHits,
+        currentStreak,
+        longestStreak,
+        goal: goalTarget,
+      },
+      weeklyGrowth: {
+        thisWeek,
+        prevWeek,
+        accuracyDelta,
+        promotedWords,
+      },
       sessions: (state.recentSessions || []).slice(0, 10),
+    };
+  }
+
+  function getWordTimeline(wordId) {
+    const r = getWordRecord(wordId);
+    const st = statusFromRec(r);
+    const right = r.right || 0;
+    const wrong = r.wrong || 0;
+    const attempts = right + wrong;
+    const accuracy = attempts > 0 ? Math.round((right / attempts) * 100) : null;
+    const box = r.box || 0;
+    const now = Date.now();
+    const due = r.due || 0;
+    const sparkOnly = box > 0 && attempts === 0;
+    const stabilityDays = attempts > 0 ? (STABILITY_DAYS[Math.min(box, STABILITY_DAYS.length - 1)] || 1) : 0;
+
+    let dueLabel = 'Not practiced yet';
+    if (sparkOnly && !due) {
+      dueLabel = 'Queued from Spark';
+    } else if (attempts > 0 || due > 0) {
+      const diff = due - now;
+      if (due === 0) dueLabel = 'Ready to review';
+      else if (diff <= 0) dueLabel = 'Due now';
+      else if (diff < DAY_MS) dueLabel = `In ${Math.max(1, Math.round(diff / 3600000))}h`;
+      else {
+        const d = Math.max(1, Math.round(diff / DAY_MS));
+        dueLabel = box >= 5 ? `Mastered (${d}d review)` : `In ${d}d`;
+      }
+    }
+
+    return {
+      wordId: Number(wordId),
+      status: st,
+      box,
+      right,
+      wrong,
+      attempts,
+      accuracy,
+      streak: r.streak || 0,
+      bestStreak: r.bestStreak || 0,
+      stabilityDays,
+      due,
+      dueLabel,
+      sparkOnly,
+      lastSeen: r.lastSeen || 0,
+      lastPromotedAt: r.lastPromotedAt || 0,
+      history: Array.isArray(r.history) ? r.history.slice(-14) : [],
     };
   }
 
@@ -1483,6 +1889,7 @@
       if (HF.cloud && HF.cloud.isSignedIn && HF.cloud.isSignedIn()) HF.cloud.syncProfile(state);
     },
     getWordRecord,
+    getWordTimeline,
     getStatus,
     getChapterForRank,
     getLevel,
@@ -1495,6 +1902,8 @@
     pickNextGrindCard,
     recordGrindCheckpoint,
     recordReview,
+    recordToneAttempt,
+    introduceWord,
     markKnown,
     toggleStar,
     buildFlowSession,
