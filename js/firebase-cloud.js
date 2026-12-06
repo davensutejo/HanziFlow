@@ -13,19 +13,29 @@
     messagingSenderId: '577876538719',
   };
 
-  const DATABASE_ID = 'hanziflow';
+  const DATABASE_ID = 'hanziflow-db';
   const SDK_BASE = 'https://www.gstatic.com/firebasejs/13.4.0';
 
   let sdk = null;
+  let pipeSdk = null;
   let app = null;
   let auth = null;
   let db = null;
   let initPromise = null;
+  let signInSyncPromise = null;
   let currentUser = null;
   let userDocCreated = false;
   let syncStatus = 'guest'; // guest | connecting | syncing | synced | db-pending | offline | error
   let syncDetail = '';
   let lastSyncedAt = 0;
+
+  const pendingWords = new Map();
+  const pendingDaily = new Map();
+  let pendingProfileState = null;
+  const pendingSessions = [];
+  let flushTimer = null;
+  let flushInFlight = null;
+  let lifecycleBound = false;
 
   const listeners = new Set();
 
@@ -83,23 +93,44 @@
     return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s);
   }
 
+  function withTimeout(promise, ms, label) {
+    let tid = null;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        tid = setTimeout(() => reject(new Error(label || 'Network timeout (offline)')), ms);
+      }),
+    ]).finally(() => { if (tid) clearTimeout(tid); });
+  }
+
   function classifyDbError(err) {
+    const code = String((err && err.code) || '').toLowerCase();
     const msg = String((err && (err.message || err.code)) || '');
+    const lower = `${code} ${msg}`.toLowerCase();
     if (
-      msg.includes('permission-denied') ||
-      msg.includes('NOT_FOUND') ||
-      msg.includes('not-found') ||
-      msg.includes('SERVICE_DISABLED') ||
-      msg.includes('has not been used') ||
-      msg.includes('failed-precondition')
+      lower.includes('permission-denied') ||
+      lower.includes('not_found') ||
+      lower.includes('not-found') ||
+      lower.includes('service_disabled') ||
+      lower.includes('has not been used') ||
+      lower.includes('failed-precondition') ||
+      lower.includes('unimplemented') ||
+      lower.includes('data access') ||
+      lower.includes('mongodb')
     ) {
       return {
         status: 'db-pending',
-        detail: 'Signed in. Enable Firestore Enterprise database hanziflow on Firebase Console to sync across devices.',
+        detail: 'Cloud database hanziflow-db requires Firestore Data Access and Realtime Updates enabled.',
       };
     }
-    if (msg.includes('unavailable') || msg.includes('network') || msg.includes('offline')) {
-      return { status: 'offline', detail: 'Offline mode. Local changes will sync when reconnected.' };
+    if (
+      lower.includes('unavailable') ||
+      lower.includes('network') ||
+      lower.includes('offline') ||
+      lower.includes('timeout') ||
+      lower.includes('deadline')
+    ) {
+      return { status: 'offline', detail: 'Offline or slow connection. Progress is saved locally and retries automatically.' };
     }
     return { status: 'error', detail: msg.slice(0, 120) || 'Cloud sync paused.' };
   }
@@ -109,6 +140,7 @@
     switch (code) {
       case 'auth/email-already-in-use':
         return 'An account with this email already exists. Try signing in instead.';
+      case 'auth/missing-email':
       case 'auth/invalid-email':
         return 'Please enter a valid email address.';
       case 'auth/weak-password':
@@ -124,6 +156,12 @@
         return 'Browser blocked the sign-in popup. Please allow popups for this site.';
       case 'auth/unauthorized-domain':
         return 'This domain is not yet in Firebase Authorized Domains.';
+      case 'auth/expired-action-code':
+        return 'This reset link has expired. Request a fresh link below.';
+      case 'auth/invalid-action-code':
+        return 'This reset link is invalid or has already been used. Request a fresh link below.';
+      case 'auth/user-disabled':
+        return 'This account has been disabled.';
       case 'auth/too-many-requests':
         return 'Too many attempts. Please wait a moment and try again.';
       case 'auth/network-request-failed':
@@ -228,22 +266,61 @@
 
   async function ensureSdkLoaded() {
     if (sdk) return sdk;
-    const [appMod, authMod, fsMod, pipeMod] = await Promise.all([
+    const [appMod, authMod, fsMod] = await Promise.all([
       import(`${SDK_BASE}/firebase-app.js`),
       import(`${SDK_BASE}/firebase-auth.js`),
       import(`${SDK_BASE}/firebase-firestore.js`),
-      import(`${SDK_BASE}/firebase-firestore-pipelines.js`),
     ]);
 
     app = appMod.initializeApp(FIREBASE_CONFIG);
     auth = authMod.getAuth(app);
-    db = fsMod.getFirestore(app, DATABASE_ID);
-    sdk = { app: appMod, auth: authMod, fs: fsMod, pipe: pipeMod };
+    try {
+      db = fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, DATABASE_ID);
+    } catch (e) {
+      db = fsMod.getFirestore(app, DATABASE_ID);
+    }
+    sdk = { app: appMod, auth: authMod, fs: fsMod };
     return sdk;
+  }
+
+  async function ensurePipelinesLoaded() {
+    if (pipeSdk) return pipeSdk;
+    pipeSdk = await import(`${SDK_BASE}/firebase-firestore-pipelines.js`);
+    return pipeSdk;
+  }
+
+  function clearPendingQueues() {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    pendingWords.clear();
+    pendingDaily.clear();
+    pendingProfileState = null;
+    pendingSessions.length = 0;
+  }
+
+  function bindLifecycleListeners() {
+    if (lifecycleBound || typeof window === 'undefined') return;
+    lifecycleBound = true;
+    window.addEventListener('online', () => {
+      if (!currentUser || !db || !sdk) return;
+      if (syncStatus === 'offline' || syncStatus === 'error') {
+        if (!userDocCreated) {
+          runDbWrite(() => syncOnSignIn(currentUser));
+        } else {
+          scheduleFlush(true);
+        }
+      }
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') scheduleFlush(true);
+      });
+    }
+    window.addEventListener('pagehide', () => scheduleFlush(true));
   }
 
   async function init(onHydrateCallback) {
     if (initPromise) return initPromise;
+    bindLifecycleListeners();
     syncStatus = 'connecting';
     syncDetail = 'Connecting authentication service...';
     emitStatus();
@@ -254,8 +331,10 @@
         sdk.auth.onAuthStateChanged(auth, async (user) => {
           currentUser = user || null;
           userDocCreated = false;
+          clearPendingQueues();
 
           if (!user) {
+            signInSyncPromise = null;
             syncStatus = 'guest';
             syncDetail = 'Saved locally in this browser';
             emitStatus();
@@ -267,19 +346,25 @@
           syncDetail = 'Syncing study records...';
           emitStatus();
 
+          const p = withTimeout(syncOnSignIn(user), 12000, 'Cloud sync timed out (offline)');
+          signInSyncPromise = p;
           try {
-            const merged = await syncOnSignIn(user);
+            const merged = await p;
+            if (currentUser !== user) return;
             syncStatus = 'synced';
             lastSyncedAt = Date.now();
-            syncDetail = 'Cloud database hanziflow connected';
+            syncDetail = 'Cloud database hanziflow-db connected';
             emitStatus();
             if (typeof onHydrateCallback === 'function') onHydrateCallback(merged, getStatusSnapshot());
           } catch (err) {
+            if (currentUser !== user) return;
             const classified = classifyDbError(err);
             syncStatus = classified.status;
             syncDetail = classified.detail;
             emitStatus();
             if (typeof onHydrateCallback === 'function') onHydrateCallback(null, getStatusSnapshot());
+          } finally {
+            if (signInSyncPromise === p) signInSyncPromise = null;
           }
         });
       } catch (err) {
@@ -475,10 +560,10 @@
     try {
       syncStatus = 'syncing';
       emitStatus();
-      await fn();
+      await withTimeout(fn(), 12000, 'Cloud write timed out (offline)');
       syncStatus = 'synced';
       lastSyncedAt = Date.now();
-      syncDetail = 'Synced to hanziflow';
+      syncDetail = 'Synced to hanziflow-db';
       emitStatus();
       return true;
     } catch (err) {
@@ -490,80 +575,150 @@
     }
   }
 
-  function syncProfile(engineState) {
-    if (!currentUser) return;
-    runDbWrite(async () => {
-      const userRef = sdk.fs.doc(db, 'users', currentUser.uid);
-      if (!userDocCreated) {
-        const snap = await sdk.fs.getDoc(userRef);
-        userDocCreated = snap.exists();
+  function hasPendingWrites() {
+    return pendingWords.size > 0 || pendingDaily.size > 0 || Boolean(pendingProfileState) || pendingSessions.length > 0;
+  }
+
+  function scheduleFlush(immediate = false) {
+    if (!currentUser || !db || !sdk || !hasPendingWrites()) return;
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (immediate) {
+      flushPendingWrites();
+    } else {
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        flushPendingWrites();
+      }, 600);
+    }
+  }
+
+  async function flushPendingWrites() {
+    if (flushInFlight) return flushInFlight;
+    if (!currentUser || !db || !sdk || !hasPendingWrites()) return true;
+
+    const user = currentUser;
+    flushInFlight = (async () => {
+      if (signInSyncPromise) {
+        try { await signInSyncPromise; } catch (e) { /* proceed with safe userDoc check */ }
       }
-      if (!userDocCreated) {
-        await sdk.fs.setDoc(userRef, buildUserDoc(currentUser, engineState, true));
-        userDocCreated = true;
-      } else {
-        await sdk.fs.updateDoc(userRef, buildUserDoc(currentUser, engineState, false));
+      if (currentUser !== user || !hasPendingWrites()) return true;
+
+      const wordsSnap = Array.from(pendingWords.entries());
+      const dailySnap = Array.from(pendingDaily.entries());
+      const profSnap = pendingProfileState;
+      const sessSnap = pendingSessions.splice(0, pendingSessions.length);
+      pendingWords.clear();
+      pendingDaily.clear();
+      pendingProfileState = null;
+
+      const ok = await runDbWrite(async () => {
+        const uid = user.uid;
+        const ops = [];
+
+        wordsSnap.forEach(([wid, item]) => {
+          const payload = buildWordProgressDoc(item.wordObj, item.rec);
+          if (payload) {
+            ops.push({ type: 'set', ref: sdk.fs.doc(db, 'users', uid, 'wordProgress', String(wid)), data: payload });
+          }
+        });
+
+        dailySnap.forEach(([dateKey, totals]) => {
+          ops.push({
+            type: 'set',
+            ref: sdk.fs.doc(db, 'users', uid, 'dailyStats', dateKey),
+            data: {
+              date: dateKey,
+              reviews: nonNegInt(totals.reviews),
+              right: nonNegInt(totals.right),
+              wrong: nonNegInt(totals.wrong),
+              xp: nonNegInt(totals.xp),
+              sessions: nonNegInt(totals.sessions),
+              updatedAt: sdk.fs.serverTimestamp(),
+            },
+          });
+        });
+
+        sessSnap.forEach((s) => {
+          ops.push({ type: 'set', ref: sdk.fs.doc(db, 'users', uid, 'sessions', s.id), data: s.payload });
+        });
+
+        if (profSnap) {
+          const userRef = sdk.fs.doc(db, 'users', uid);
+          if (!userDocCreated) {
+            const snap = await sdk.fs.getDoc(userRef);
+            userDocCreated = snap.exists();
+          }
+          ops.push({
+            type: userDocCreated ? 'update' : 'set',
+            ref: userRef,
+            data: buildUserDoc(user, profSnap, !userDocCreated),
+          });
+        }
+
+        for (let i = 0; i < ops.length; i += 350) {
+          const batch = sdk.fs.writeBatch(db);
+          ops.slice(i, i + 350).forEach((op) => {
+            if (op.type === 'update') batch.update(op.ref, op.data);
+            else batch.set(op.ref, op.data);
+          });
+          await batch.commit();
+        }
+        if (profSnap) userDocCreated = true;
+      });
+
+      if (!ok && currentUser === user) {
+        // Re-queue failed writes without overwriting newer pending entries
+        wordsSnap.forEach(([wid, item]) => { if (!pendingWords.has(wid)) pendingWords.set(wid, item); });
+        dailySnap.forEach(([dk, totals]) => { if (!pendingDaily.has(dk)) pendingDaily.set(dk, totals); });
+        if (profSnap && !pendingProfileState) pendingProfileState = profSnap;
+        if (sessSnap.length) pendingSessions.unshift(...sessSnap);
       }
+      return ok;
+    })().finally(() => {
+      flushInFlight = null;
+      if (hasPendingWrites() && syncStatus === 'synced') scheduleFlush(false);
     });
+
+    return flushInFlight;
+  }
+
+  function syncProfile(engineState) {
+    if (!currentUser || !engineState) return;
+    pendingProfileState = engineState;
+    scheduleFlush(false);
   }
 
   function syncWord(wordObj, rec, engineState) {
     if (!currentUser || !wordObj) return;
-    const payload = buildWordProgressDoc(wordObj, rec);
-    if (!payload) return;
-    runDbWrite(async () => {
-      const wRef = sdk.fs.doc(db, 'users', currentUser.uid, 'wordProgress', String(wordObj.id));
-      await sdk.fs.setDoc(wRef, payload);
-      if (engineState) {
-        const userRef = sdk.fs.doc(db, 'users', currentUser.uid);
-        if (!userDocCreated) {
-          await sdk.fs.setDoc(userRef, buildUserDoc(currentUser, engineState, true));
-          userDocCreated = true;
-        } else {
-          await sdk.fs.updateDoc(userRef, buildUserDoc(currentUser, engineState, false));
-        }
-      }
-    });
+    pendingWords.set(String(wordObj.id), { wordObj, rec });
+    if (engineState) pendingProfileState = engineState;
+    scheduleFlush(false);
   }
 
   function syncDailyStats(dateKey, dayTotals) {
-    if (!currentUser || !isValidYmd(dateKey)) return;
-    runDbWrite(async () => {
-      const dRef = sdk.fs.doc(db, 'users', currentUser.uid, 'dailyStats', dateKey);
-      await sdk.fs.setDoc(dRef, {
-        date: dateKey,
-        reviews: nonNegInt(dayTotals.reviews),
-        right: nonNegInt(dayTotals.right),
-        wrong: nonNegInt(dayTotals.wrong),
-        xp: nonNegInt(dayTotals.xp),
-        sessions: nonNegInt(dayTotals.sessions),
-        updatedAt: sdk.fs.serverTimestamp(),
-      });
-    });
+    if (!currentUser || !isValidYmd(dateKey) || !dayTotals) return;
+    pendingDaily.set(dateKey, dayTotals);
+    scheduleFlush(false);
   }
 
   function logSession(sessionObj, engineState) {
     if (!currentUser) return;
     const payload = buildSessionDoc(sessionObj);
-    runDbWrite(async () => {
-      const sid = `s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await sdk.fs.setDoc(sdk.fs.doc(db, 'users', currentUser.uid, 'sessions', sid), payload);
-      if (engineState) {
-        const userRef = sdk.fs.doc(db, 'users', currentUser.uid);
-        if (userDocCreated) {
-          await sdk.fs.updateDoc(userRef, buildUserDoc(currentUser, engineState, false));
-        }
-      }
-    });
+    const sid = `s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    pendingSessions.push({ id: sid, payload });
+    if (engineState) pendingProfileState = engineState;
+    scheduleFlush(true);
   }
 
   async function fetchPipelineAnalytics() {
-    if (!currentUser || !db || !sdk || !sdk.pipe) {
+    if (!currentUser || !db || !sdk) {
       return null;
     }
+    const pipe = await ensurePipelinesLoaded();
+    if (!pipe) return null;
 
     const uid = currentUser.uid;
-    const { execute, field, countAll, sum, average, and } = sdk.pipe;
+    const { execute, field, countAll, sum, average, and } = pipe;
     const wpPath = `users/${uid}/wordProgress`;
     const dailyPath = `users/${uid}/dailyStats`;
     const sessPath = `users/${uid}/sessions`;
@@ -710,9 +865,67 @@
   }
 
   async function resetPassword(email) {
-    await ensureSdkLoaded();
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail) {
+      return { ok: false, error: 'Please enter a valid email address.' };
+    }
     try {
-      await sdk.auth.sendPasswordResetEmail(auth, email.trim());
+      await ensureSdkLoaded();
+      const host = typeof window !== 'undefined' && window.location ? window.location.hostname : '';
+      const actionSettings = /^(hanziflow-studio-ds26\.(web\.app|firebaseapp\.com)|localhost|127\.0\.0\.1)$/.test(host)
+        ? { url: `${window.location.origin}/?auth=signin` }
+        : null;
+      if (actionSettings) {
+        await sdk.auth.sendPasswordResetEmail(auth, cleanEmail, actionSettings);
+      } else {
+        await sdk.auth.sendPasswordResetEmail(auth, cleanEmail);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthError(err) };
+    }
+  }
+
+  async function verifyResetCode(oobCode) {
+    const code = String(oobCode || '').trim();
+    if (!code) {
+      return { ok: false, error: 'This reset link is invalid or incomplete. Request a fresh link below.' };
+    }
+    try {
+      await ensureSdkLoaded();
+      const email = await sdk.auth.verifyPasswordResetCode(auth, code);
+      return { ok: true, email: email || '' };
+    } catch (err) {
+      return { ok: false, error: formatAuthError(err) };
+    }
+  }
+
+  async function confirmResetCode(oobCode, newPassword) {
+    const code = String(oobCode || '').trim();
+    const pass = String(newPassword || '');
+    if (!code) {
+      return { ok: false, error: 'This reset link is invalid or incomplete. Request a fresh link below.' };
+    }
+    if (pass.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters long.' };
+    }
+    try {
+      await ensureSdkLoaded();
+      await sdk.auth.confirmPasswordReset(auth, code, pass);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthError(err) };
+    }
+  }
+
+  async function applyEmailActionCode(oobCode) {
+    const code = String(oobCode || '').trim();
+    if (!code) {
+      return { ok: false, error: 'This link is invalid or incomplete.' };
+    }
+    try {
+      await ensureSdkLoaded();
+      await sdk.auth.applyActionCode(auth, code);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: formatAuthError(err) };
@@ -722,6 +935,10 @@
   async function signOutUser() {
     if (!sdk || !auth) return { ok: true };
     try {
+      if (hasPendingWrites() && syncStatus === 'synced') {
+        await withTimeout(flushPendingWrites(), 2500, 'Sign-out flush timeout').catch(() => {});
+      }
+      clearPendingQueues();
       await sdk.auth.signOut(auth);
       currentUser = null;
       userDocCreated = false;
@@ -749,6 +966,7 @@
     logSession,
     forceSyncNow: async () => {
       if (!currentUser || !sdk || !db) return false;
+      if (hasPendingWrites()) await flushPendingWrites();
       return runDbWrite(() => syncOnSignIn(currentUser));
     },
     fetchPipelineAnalytics,
@@ -756,6 +974,9 @@
     signInEmail,
     signInGoogle,
     resetPassword,
+    verifyResetCode,
+    confirmResetCode,
+    applyEmailActionCode,
     signOutUser,
   };
 })(window.HF = window.HF || {});

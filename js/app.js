@@ -51,7 +51,6 @@
   let labStartedAt = 0;
   let labWrongAttempts = 0;
   let blitz = null;
-  let blitzTimer = null;
   let deckState = null;
 
   const modalReturnFocus = new Map();
@@ -280,6 +279,36 @@
   function useText(u) {
     return HF.engine.getState().script === 'trad' ? (u.t || u.p) : u.p;
   }
+  function showPinyin() {
+    return HF.engine.getState().showPinyin !== false;
+  }
+  function optPinyinHTML(opt) {
+    if (!showPinyin() || !opt || !opt.pinyin) return '';
+    return `<div class="opt-py">${HF.tones.formatColoredPinyin(opt.pinyin, [...opt.simp].length)}</div>`;
+  }
+  function blankedClozePinyin(ex, w) {
+    if (!showPinyin() || !ex || !ex.py || !ex.zh || !w || !w.simp) return '';
+    const idx = ex.zh.indexOf(w.simp);
+    if (idx < 0) return '';
+    const isCjk = (c) => /[\u4e00-\u9fff]/.test(c);
+    const zhChars = [...ex.zh];
+    const targetCjk = [...w.simp].filter(isCjk).length;
+    if (!targetCjk) return '';
+    let cjkBefore = 0;
+    for (const c of [...ex.zh.slice(0, idx)]) {
+      if (isCjk(c)) cjkBefore++;
+    }
+    const totalCjk = zhChars.filter(isCjk).length;
+    const pyClean = ex.py.replace(/[.,!?;:"'“”‘’()—\-…，。！？、；：]/g, ' ');
+    const syls = HF.tones.splitSyllables(pyClean);
+    if (syls.length !== totalCjk) return '';
+    const out = [
+      ...syls.slice(0, cjkBefore),
+      '____',
+      ...syls.slice(cjkBefore + targetCjk),
+    ];
+    return out.join(' ');
+  }
 
   function speakWord(w, el, slow = false) {
     const tones = HF.tones.getTones(w.pinyin, [...w.simp].length);
@@ -334,6 +363,16 @@
     const scriptBtn = $('#btn-script-toggle');
     if (scriptBtn) {
       scriptBtn.setAttribute('aria-label', isTrad ? 'Script: Traditional. Switch to Simplified' : 'Script: Simplified. Switch to Traditional');
+    }
+    const pyOn = showPinyin();
+    const pyBtn = $('#btn-pinyin-toggle');
+    if (pyBtn) {
+      pyBtn.classList.toggle('is-active-filter', pyOn);
+      pyBtn.setAttribute('aria-pressed', pyOn ? 'true' : 'false');
+      pyBtn.setAttribute('aria-label', pyOn ? 'Pinyin hints in questions: On. Switch off' : 'Pinyin hints in questions: Off. Switch on');
+    }
+    if ($('#pinyin-badge-label')) {
+      $('#pinyin-badge-label').textContent = pyOn ? 'On' : 'Off';
     }
     const profBtn = $('#btn-profile');
     if (profBtn) {
@@ -583,7 +622,7 @@
   }
 
   function switchTab(tab) {
-    if (blitzTimer && tab !== 'arcade') stopBlitz(false);
+    if (blitz && blitz.active && tab !== 'arcade') stopBlitz(false);
     if (grind && tab !== 'roadmap') pauseGrindTimers();
     activeTab = tab;
     HF.sfx.play('tap');
@@ -853,10 +892,12 @@
       const sentence = exText(step.ex);
       const target = wText(w);
       const blanked = sentence.replace(target, `<span id="cloze-slot" class="cloze-blank">____</span>`);
+      const clozePy = blankedClozePinyin(step.ex, w);
       promptHTML = `
         <div class="stage-prompt stack-sm">
           <div style="font-size:var(--text-xs);color:var(--color-muted);font-weight:600">Complete the natural Mandarin sentence:</div>
           <div class="hanzi" style="font-size:var(--text-2xl);font-weight:700;line-height:1.5">${blanked}</div>
+          ${clozePy ? `<div style="font-size:var(--text-sm);color:var(--color-muted)">${esc(clozePy)}</div>` : ''}
           <div style="font-size:var(--text-sm);color:var(--color-accent-2);font-weight:500">“${esc(step.ex.en)}”</div>
         </div>
       `;
@@ -902,18 +943,19 @@
             <span class="hanzi" style="font-size:3.25rem;font-weight:700;line-height:1.05">${esc(wText(w))}</span>
             <button type="button" id="snap-speak-btn" class="stock-btn stock-btn--compact" aria-label="Speak word">${svg('volume', 16)}</button>
           </div>
-          <div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>
+          ${showPinyin() ? `<div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>` : ''}
           <div class="mono" style="font-size:var(--text-xs);color:var(--color-muted)">Rank #${w.rank}, ${esc(w.pos)}</div>
         </div>
       `;
     }
 
     const optionsHTML = step.options.map((opt, oi) => {
+      const pyLine = optPinyinHTML(opt);
       const mainLabel = step.kind === 'hanzi2meaning'
         ? `<div style="font-size:var(--text-md);font-weight:600">${esc(opt.meaning)}</div><div style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</div>`
         : step.kind === 'ear'
-          ? `<div class="row-baseline"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div><div style="font-size:var(--text-xs);color:var(--color-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(opt.meaning)}</div>`
-          : `<div class="row-between"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>`;
+          ? `<div class="row-baseline"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>${pyLine}<div style="font-size:var(--text-xs);color:var(--color-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(opt.meaning)}</div>`
+          : `<div class="row-between"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>${pyLine}`;
 
       return `
         <button type="button" data-opt-idx="${oi}" data-opt-id="${opt.id}" class="flow-opt">
@@ -1499,6 +1541,7 @@
             <div class="flip-face deck-front paper-well">
               <span class="mono" style="font-size:var(--text-xs);color:var(--color-muted)">Rank #${w.rank}, ${esc(w.pos)}</span>
               <div class="hanzi" style="font-size:3.5rem;font-weight:700;line-height:1.05">${esc(wText(w))}</div>
+              ${showPinyin() ? `<div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>` : ''}
               <div style="font-size:var(--text-xs);color:var(--color-muted)">Tap card to flip, Space flips, click Speak to listen</div>
               <button type="button" id="deck-speak-front" class="stock-btn stock-btn--compact">${svg('volume', 14)}<span>Speak</span></button>
             </div>
@@ -1591,7 +1634,12 @@
     labSolved = false;
     labWrongAttempts = 0;
     labStartedAt = Date.now();
-    labPool = HF.engine.shuffle(tokens.map((t, i) => ({ id: i, text: t, used: false })));
+    labPool = HF.engine.shuffle(tokens.map((t, i) => ({
+      id: i,
+      text: t,
+      py: (labPuzzle.tokenPinyin && labPuzzle.tokenPinyin[i]) || '',
+      used: false,
+    })));
     HF.sfx.play('flip');
     renderLab();
   }
@@ -1601,12 +1649,13 @@
     const w = labPuzzle.word;
     const ex = labPuzzle.ex;
     const targetTokens = HF.engine.getState().script === 'trad' ? labPuzzle.tradTokens : labPuzzle.simpTokens;
+    const pyOn = showPinyin();
 
     $('#lab-stage').innerHTML = `
       <div class="paper-well stack-xs">
         <div class="row-between--wrap">
           <span class="pill-badge pill-badge--mint pill-badge--wrap">
-            Focus: <strong class="hanzi">${esc(wText(w))}</strong> (${esc(w.pinyin)}), ${esc(w.meaning)}
+            Focus: <strong class="hanzi">${esc(wText(w))}</strong>${pyOn ? ` (${esc(w.pinyin)})` : ''}, ${esc(w.meaning)}
           </span>
           <div class="row-inline">
             <button type="button" id="lab-hear-hint" class="stock-btn stock-btn--compact">${svg('volume', 14)}<span>Audio hint</span></button>
@@ -1619,14 +1668,14 @@
       <div id="lab-tray" class="lab-tray ${labSolved ? 'is-solved' : ''}">
         ${
           labPlaced.length
-            ? labPlaced.map((tile, pi) => `<button type="button" data-tray-idx="${pi}" class="stock-btn stock-btn--compact is-active-filter hanzi" style="font-size:var(--text-lg)">${esc(tile.text)}</button>`).join('')
+            ? labPlaced.map((tile, pi) => `<button type="button" data-tray-idx="${pi}" class="stock-btn stock-btn--compact is-active-filter lab-tile"><span class="hanzi" style="font-size:var(--text-lg)">${esc(tile.text)}</span>${pyOn && tile.py ? `<span class="lab-tile-py">${esc(tile.py)}</span>` : ''}</button>`).join('')
             : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Tap word tiles below in Mandarin word order…</span>'
         }
       </div>
 
       <div class="row-center" style="padding:var(--space-xs) 0">
         ${labPool.map((tile) => `
-          <button type="button" data-pool-id="${tile.id}" ${tile.used || labSolved ? 'disabled' : ''} class="stock-btn hanzi" style="font-size:var(--text-lg)">${esc(tile.text)}</button>
+          <button type="button" data-pool-id="${tile.id}" ${tile.used || labSolved ? 'disabled' : ''} class="stock-btn lab-tile"><span class="hanzi" style="font-size:var(--text-lg)">${esc(tile.text)}</span>${pyOn && tile.py ? `<span class="lab-tile-py">${esc(tile.py)}</span>` : ''}</button>
         `).join('')}
       </div>
 
@@ -1724,7 +1773,7 @@
     });
   }
 
-  /* ---------- VIEW 4: HARMONIC BLITZ ARCADE ---------- */
+  /* ---------- VIEW 4: HARMONIC BLITZ PRACTICE ---------- */
   function renderArcadeLobby() {
     const st = HF.engine.getState();
     $('#arcade-stage').innerHTML = `
@@ -1732,9 +1781,9 @@
         <div style="width:56px;height:56px;border-radius:var(--radius-stock);background-color:var(--color-accent);border:1px solid var(--color-accent-deep);display:grid;place-items:center">
           ${svg('music', 24)}
         </div>
-        <h2 class="section-heading">Harmonic blitz arcade</h2>
+        <h2 class="section-heading">Harmonic blitz practice</h2>
         <p style="font-size:var(--text-sm);color:var(--color-muted);max-width:46ch">
-          45-second rapid flow. Chain answers to climb the Chinese pentatonic scale and multiply your score without penalties.
+          Untimed endless practice. Chain answers at your own pace to climb the Chinese pentatonic scale and stop whenever you are ready.
         </p>
         <div class="row-center--sm">
           <span class="pill-badge pill-badge--pear mono">${svg('trophy', 13)} Best score: ${st.bestBlitz || 0}</span>
@@ -1745,13 +1794,13 @@
       <div class="usage-grid">
         <button type="button" data-blitz-kind="meaning" class="stock-btn speak-card-btn speak-card-btn--lg">
           <span style="color:var(--color-mint-deep)">${svg('bolt', 20)}</span>
-          <span style="font-size:var(--text-md);font-weight:600">Meaning snap blitz</span>
-          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">See and hear high-frequency words, then pick the English meaning fast.</span>
+          <span style="font-size:var(--text-md);font-weight:600">Meaning snap practice</span>
+          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">Endless high-frequency words with no countdown. Pick the English meaning at your own pace.</span>
         </button>
         <button type="button" data-blitz-kind="tone" class="stock-btn speak-card-btn speak-card-btn--lg">
           <span style="color:var(--color-accent-2)">${svg('headphones', 20)}</span>
-          <span style="font-size:var(--text-md);font-weight:600">Tone ear blitz</span>
-          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">Listen to Mandarin pronunciation and match the exact tone pattern.</span>
+          <span style="font-size:var(--text-md);font-weight:600">Tone ear practice</span>
+          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">Listen to Mandarin pronunciation and match the exact tone pattern with no timer pressure.</span>
         </button>
       </div>
     `;
@@ -1771,34 +1820,26 @@
       kind,
       pool,
       startedAt: Date.now(),
-      timeLeft: 45,
       score: 0,
       combo: 0,
       maxCombo: 0,
       right: 0,
       total: 0,
+      lastWordId: null,
       current: null,
     };
 
     HF.sfx.play('blitzStart');
     nextBlitzQ();
-
-    if (blitzTimer) clearInterval(blitzTimer);
-    blitzTimer = setInterval(() => {
-      if (!blitz || !blitz.active) return;
-      blitz.timeLeft--;
-      if (blitz.timeLeft <= 5 && blitz.timeLeft > 0) HF.sfx.play('tick');
-      const tEl = $('#blitz-timer');
-      if (tEl) tEl.textContent = `${blitz.timeLeft}s`;
-      if (blitz.timeLeft <= 0) {
-        stopBlitz(true);
-      }
-    }, 1000);
   }
 
   function nextBlitzQ() {
     if (!blitz || !blitz.active) return;
-    const w = blitz.pool[Math.floor(Math.random() * blitz.pool.length)];
+    let w = blitz.pool[Math.floor(Math.random() * blitz.pool.length)];
+    if (blitz.pool.length > 1 && w.id === blitz.lastWordId) {
+      w = blitz.pool[(blitz.pool.indexOf(w) + 1 + Math.floor(Math.random() * (blitz.pool.length - 1))) % blitz.pool.length];
+    }
+    blitz.lastWordId = w.id;
     let options = [];
 
     if (blitz.kind === 'tone') {
@@ -1831,14 +1872,15 @@
     if (!blitz || !blitz.active) return;
     const q = blitz.current;
     const w = q.word;
+    const finishLabel = blitz.total > 0 ? 'Finish & save' : 'Back';
 
     $('#arcade-stage').innerHTML = `
       <div class="row-between--wrap">
-        <button type="button" id="blitz-quit" class="stock-btn stock-btn--compact">${svg('x', 14)}<span>Quit</span></button>
+        <button type="button" id="blitz-quit" class="stock-btn stock-btn--compact">${svg(blitz.total > 0 ? 'check' : 'x', 14)}<span>${finishLabel}</span></button>
         <div class="row-inline mono">
           <span class="pill-badge pill-badge--mint">Score: ${blitz.score}</span>
           <span class="pill-badge ${blitz.combo >= 3 ? 'pill-badge--pear' : ''}">${svg('flame', 13)} ${blitz.combo}x</span>
-          <span id="blitz-timer" class="pill-badge pill-badge--coral">${blitz.timeLeft}s</span>
+          <span class="pill-badge pill-badge--blue">${blitz.right}/${blitz.total} hits</span>
         </div>
       </div>
 
@@ -1850,7 +1892,7 @@
         ${
           blitz.kind === 'tone'
             ? `<div style="font-size:var(--text-sm);color:var(--color-muted)">${esc(HF.tones.stripTones(w.pinyin))}, <span style="color:var(--color-ink-2)">${esc(w.meaning)}</span></div>`
-            : `<div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>`
+            : (showPinyin() ? `<div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>` : '')
         }
       </div>
 
@@ -1871,7 +1913,7 @@
       </div>
     `;
 
-    $('#blitz-quit').addEventListener('click', () => stopBlitz(false));
+    $('#blitz-quit').addEventListener('click', () => stopBlitz(blitz.total > 0));
     $('#blitz-speak').addEventListener('click', () => speakWord(w, $('#blitz-speak'), false));
     if (HF.speech.getPrefs().autoPlay) speakWord(w, $('#blitz-speak'), false);
 
@@ -1910,7 +1952,6 @@
   }
 
   function stopBlitz(showResults) {
-    if (blitzTimer) { clearInterval(blitzTimer); blitzTimer = null; }
     if (!blitz) return;
     blitz.active = false;
     HF.speech.stop();
@@ -1927,6 +1968,7 @@
     });
     handleBadges(res.newBadges);
     refreshHeader();
+    const acc = blitz.total ? Math.round((blitz.right / blitz.total) * 100) : 100;
 
     $('#arcade-stage').innerHTML = `
       <div class="stack-md modal-pop" style="text-align:center;align-items:center">
@@ -1934,12 +1976,12 @@
           ${svg(res.isRecord ? 'trophy' : 'music', 28)}
         </div>
         <div class="stack-xs" style="align-items:center">
-          <span class="pill-badge pill-badge--pear">${res.isRecord ? 'New personal best' : 'Blitz complete'}</span>
+          <span class="pill-badge pill-badge--pear">${res.isRecord ? 'New personal best' : 'Practice complete'}</span>
           <h2 style="font-size:var(--text-3xl)" class="mono">${blitz.score} pts</h2>
-          <p style="font-size:var(--text-xs);color:var(--color-muted)">${blitz.right} / ${blitz.total} hits, max combo ${blitz.maxCombo}x</p>
+          <p style="font-size:var(--text-xs);color:var(--color-muted)">${blitz.right} / ${blitz.total} hits (${acc}%), max combo ${blitz.maxCombo}x</p>
         </div>
         <div class="row-center--sm">
-          <button type="button" id="blitz-again" class="stock-btn stock-btn--primary">Play again</button>
+          <button type="button" id="blitz-again" class="stock-btn stock-btn--primary">Practice again</button>
           <button type="button" id="blitz-lobby" class="stock-btn">Change mode</button>
         </div>
       </div>
@@ -2133,7 +2175,7 @@
 
     if (st.user) {
       const pillCls = st.status === 'synced' ? 'pill-badge--mint' : st.status === 'db-pending' ? 'pill-badge--pear' : st.status === 'error' ? 'pill-badge--coral' : 'pill-badge--blue';
-      const statusText = st.status === 'synced' ? 'Synced to hanziflow' : st.status === 'syncing' ? 'Syncing now' : st.status === 'db-pending' ? 'Firestore DB setup pending' : st.status === 'offline' ? 'Offline cache active' : 'Signed in';
+      const statusText = st.status === 'synced' ? 'Synced to hanziflow-db' : st.status === 'syncing' ? 'Syncing now' : st.status === 'db-pending' ? 'Firestore DB setup pending' : st.status === 'offline' ? 'Offline cache active' : 'Signed in';
       const name = st.user.displayName || (st.user.email ? st.user.email.split('@')[0] : 'Learner');
       card.innerHTML = `
         <div class="stack-md">
@@ -2147,7 +2189,7 @@
           </div>
 
           <div class="paper-well stack-xs" style="font-size:var(--text-xs);color:var(--color-ink-2)">
-            <div><strong>Database:</strong> Cloud Firestore Enterprise (asia-southeast1, <span class="mono">hanziflow</span>)</div>
+            <div><strong>Database:</strong> Cloud Firestore Enterprise (asia-southeast1, <span class="mono">hanziflow-db</span>)</div>
             <div>${esc(st.detail || 'Your vocabulary mastery, SRS schedule, and sessions are saved per account.')}</div>
           </div>
 
@@ -2229,7 +2271,7 @@
             <input id="auth-pass" type="password" minlength="6" autocomplete="${isSignUp ? 'new-password' : 'current-password'}" class="field-input" placeholder="At least 6 characters" required />
           </div>
           <div class="row-between--wrap" style="padding-top:var(--space-2xs)">
-            ${!isSignUp ? '<button type="button" id="auth-forgot" class="inline-link" style="font-size:var(--text-xs)">Forgot password?</button>' : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Existing browser progress merges cleanly.</span>'}
+            ${!isSignUp ? '<a id="auth-forgot" href="forgot-password.html" class="inline-link" style="font-size:var(--text-xs)">Forgot password?</a>' : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Existing browser progress merges cleanly.</span>'}
             <button type="submit" id="auth-submit-btn" class="stock-btn stock-btn--primary">${isSignUp ? 'Create account' : 'Sign in'}</button>
           </div>
         </form>
@@ -2261,19 +2303,11 @@
     });
 
     if ($('#auth-forgot')) {
-      $('#auth-forgot').addEventListener('click', async () => {
+      $('#auth-forgot').addEventListener('click', (e) => {
         const email = ($('#auth-email').value || '').trim();
-        if (!email) {
-          renderAuthError('Enter your email address above first to send a reset link.');
-          return;
-        }
-        const res = await HF.cloud.resetPassword(email);
-        if (res.ok) {
-          renderAuthError('');
-          showToast('Password reset link sent to your inbox', 'cloud', 'blue');
-        } else {
-          renderAuthError(res.error);
-        }
+        e.currentTarget.href = email
+          ? `forgot-password.html?email=${encodeURIComponent(email)}`
+          : 'forgot-password.html';
       });
     }
 
@@ -2467,7 +2501,7 @@
     const ov = data.overview || {};
     const isPipeline = data.source === 'cloud-pipeline';
     const sourceBadge = isPipeline
-      ? `<span class="pill-badge pill-badge--mint">${svg('cloud', 13)}<span>Firestore Enterprise Pipeline (hanziflow)</span></span>`
+      ? `<span class="pill-badge pill-badge--mint">${svg('cloud', 13)}<span>Firestore Enterprise Pipeline (hanziflow-db)</span></span>`
       : cloudSt.user
         ? `<span class="pill-badge pill-badge--pear">${svg('cloud', 13)}<span>${esc(cloudSt.status === 'db-pending' ? 'Account signed in, local analytics' : 'Local analytics cache')}</span></span>`
         : `<span class="pill-badge">${svg('user', 13)}<span>Guest browser analytics</span></span>`;
@@ -2839,7 +2873,7 @@
         const pipeData = await HF.cloud.fetchPipelineAnalytics();
         if (pipeData && myId === analyticsReqId && activeTab === 'analytics') {
           paintAnalytics(mergePipelineWithLocal(pipeData, localData));
-          if (forceFeedback) showToast('Pipelines refreshed from hanziflow', 'chart', 'blue');
+          if (forceFeedback) showToast('Pipelines refreshed from hanziflow-db', 'chart', 'blue');
         }
       } catch (err) {
         if (forceFeedback) showToast('Showing local analytics cache', 'cloud', 'amber');
@@ -3479,7 +3513,12 @@
       const puz = step.puzzle;
       const targetTokens = HF.engine.getState().script === 'trad' ? puz.tradTokens : puz.simpTokens;
       if (!grind.sentPool.length) {
-        grind.sentPool = HF.engine.shuffle(targetTokens.map((t, i) => ({ id: i, text: t, used: false })));
+        grind.sentPool = HF.engine.shuffle(targetTokens.map((t, i) => ({
+          id: i,
+          text: t,
+          py: (puz.tokenPinyin && puz.tokenPinyin[i]) || '',
+          used: false,
+        })));
       }
       renderGrindSentenceCard(puz, targetTokens);
       return;
@@ -3496,10 +3535,12 @@
       const sentence = exText(step.ex);
       const targetStr = wText(w);
       const masked = sentence.replace(targetStr, '<span id="gcloze-slot" class="cloze-blank">___</span>');
+      const clozePy = blankedClozePinyin(step.ex, w);
       promptHTML = `
         <div class="stack-sm stage-prompt">
           <div style="font-size:var(--text-xs);color:var(--color-muted);font-weight:600">Complete the natural Mandarin sentence:</div>
           <div class="hanzi" style="font-size:var(--text-2xl);font-weight:700;line-height:1.45">${masked}</div>
+          ${clozePy ? `<div style="font-size:var(--text-sm);color:var(--color-muted)">${esc(clozePy)}</div>` : ''}
           <div style="font-size:var(--text-sm);color:var(--color-ink-2)">“${esc(step.ex.en)}”</div>
         </div>
       `;
@@ -3539,18 +3580,19 @@
             <span class="hanzi" style="font-size:3.25rem;font-weight:700;line-height:1.05">${esc(wText(w))}</span>
             <button type="button" id="gsnap-speak-btn" class="stock-btn stock-btn--compact" aria-label="Speak word">${svg('volume', 16)}</button>
           </div>
-          <div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>
+          ${showPinyin() ? `<div style="font-size:var(--text-md)">${HF.tones.formatColoredPinyin(w.pinyin, [...w.simp].length)}</div>` : ''}
           <div class="viz-num" style="font-size:var(--text-xs);color:var(--color-muted)">Rank #${w.rank}, ${esc(w.pos)}</div>
         </div>
       `;
     }
 
     const optionsHTML = step.options.map((opt, oi) => {
+      const pyLine = optPinyinHTML(opt);
       const mainLabel = step.kind === 'hanzi2meaning'
         ? `<div style="font-size:var(--text-md);font-weight:600">${esc(opt.meaning)}</div><div style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</div>`
         : step.kind === 'ear'
-          ? `<div class="row-baseline"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div><div style="font-size:var(--text-xs);color:var(--color-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(opt.meaning)}</div>`
-          : `<div class="row-between"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>`;
+          ? `<div class="row-baseline"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>${pyLine}<div style="font-size:var(--text-xs);color:var(--color-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(opt.meaning)}</div>`
+          : `<div class="row-between"><span class="hanzi" style="font-size:var(--text-xl);font-weight:700">${esc(wText(opt))}</span><span style="font-size:var(--text-xs);color:var(--color-muted)">${esc(opt.pos)}</span></div>${pyLine}`;
 
       return `
         <button type="button" data-gopt-idx="${oi}" data-gopt-id="${opt.id}" class="flow-opt">
@@ -3603,6 +3645,7 @@
     const w = puz.word;
     const ex = puz.ex;
     const stage = $('#grind-card-stage');
+    const pyOn = showPinyin();
     stage.innerHTML = `
       <div class="paper-sheet stack-md modal-pop">
         <div class="row-between--wrap">
@@ -3614,18 +3657,18 @@
         </div>
 
         <div class="paper-well stack-xs">
-          <div style="font-size:var(--text-xs);color:var(--color-muted)">Target word: <strong class="hanzi">${esc(wText(w))}</strong> (${esc(w.pinyin)}), ${esc(w.meaning)}</div>
+          <div style="font-size:var(--text-xs);color:var(--color-muted)">Target word: <strong class="hanzi">${esc(wText(w))}</strong>${pyOn ? ` (${esc(w.pinyin)})` : ''}, ${esc(w.meaning)}</div>
           <div style="font-size:var(--text-lg);font-weight:600">“${esc(ex.en)}”</div>
         </div>
 
         <div id="gsent-tray" class="lab-tray ${grind.sentSolved ? 'is-solved' : ''}">
           ${grind.sentPlaced.length
-            ? grind.sentPlaced.map((t, pi) => `<button type="button" data-gtray="${pi}" class="stock-btn stock-btn--compact is-active-filter hanzi" style="font-size:var(--text-lg)">${esc(t.text)}</button>`).join('')
-            : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Assemble the Mandarin word order below...</span>'}
+            ? grind.sentPlaced.map((t, pi) => `<button type="button" data-gtray="${pi}" class="stock-btn stock-btn--compact is-active-filter lab-tile"><span class="hanzi" style="font-size:var(--text-lg)">${esc(t.text)}</span>${pyOn && t.py ? `<span class="lab-tile-py">${esc(t.py)}</span>` : ''}</button>`).join('')
+            : '<span style="font-size:var(--text-xs);color:var(--color-muted)">Assemble the Mandarin word order below…</span>'}
         </div>
 
         <div class="row-center">
-          ${grind.sentPool.map((t) => `<button type="button" data-gpool="${t.id}" ${t.used || grind.sentSolved ? 'disabled' : ''} class="stock-btn hanzi" style="font-size:var(--text-lg)">${esc(t.text)}</button>`).join('')}
+          ${grind.sentPool.map((t) => `<button type="button" data-gpool="${t.id}" ${t.used || grind.sentSolved ? 'disabled' : ''} class="stock-btn lab-tile"><span class="hanzi" style="font-size:var(--text-lg)">${esc(t.text)}</span>${pyOn && t.py ? `<span class="lab-tile-py">${esc(t.py)}</span>` : ''}</button>`).join('')}
         </div>
 
         ${grind.sentSolved ? `<div class="tip-well"><strong class="hanzi">${esc(exText(ex))}</strong> (${esc(ex.py)})</div>` : ''}
@@ -3969,6 +4012,17 @@
       if (deckState) renderFlipDeck();
     });
 
+    $('#btn-pinyin-toggle').addEventListener('click', () => {
+      HF.engine.setShowPinyin(!showPinyin());
+      HF.sfx.play('pop');
+      refreshHeader();
+      if (activeTab === 'flow' && flow) renderFlowStep();
+      else if (activeTab === 'roadmap' && grind && !grind.finished) renderGrindCard();
+      else if (activeTab === 'lab') renderLab();
+      else if (activeTab === 'arcade' && blitz && blitz.active) renderBlitzCard();
+      if (deckState) renderFlipDeck();
+    });
+
     $('#btn-audio-studio').addEventListener('click', (e) => {
       e.stopPropagation();
       HF.sfx.play('tap');
@@ -4298,6 +4352,14 @@
     refreshHeader();
     renderFlowDashboard();
     initMobileNavScroll();
+
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('auth') === 'signin') {
+      urlParams.delete('auth');
+      const nextSearch = urlParams.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`);
+      openAuthModal('signin');
+    }
 
     if (HF.cloud) {
       HF.cloud.onStatusChange((st) => {

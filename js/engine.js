@@ -68,6 +68,7 @@
   function defaultState() {
     return {
       script: 'simp',
+      showPinyin: true,
       dailyGoal: 12,
       xp: 0,
       bestCombo: 0,
@@ -88,6 +89,7 @@
   function normalizeState(s) {
     if (!s || typeof s !== 'object') return defaultState();
     const out = Object.assign(defaultState(), s);
+    out.showPinyin = out.showPinyin !== false;
     if (!out.words || typeof out.words !== 'object') out.words = {};
     if (!Array.isArray(out.badges)) out.badges = [];
     if (!out.streak || typeof out.streak !== 'object') out.streak = { count: 0, lastDate: '' };
@@ -181,6 +183,7 @@
 
     return normalizeState({
       script: a.script || b.script,
+      showPinyin: a.showPinyin !== false,
       dailyGoal: a.dailyGoal || b.dailyGoal,
       xp: Math.max(a.xp || 0, b.xp || 0),
       bestCombo: Math.max(a.bestCombo || 0, b.bestCombo || 0),
@@ -755,11 +758,34 @@
     const ex = w.ex[Math.floor(Math.random() * w.ex.length)];
     const simpTokens = segmentSentence(ex.zh, true);
     const tradTokens = segmentSentence(ex.tr, false);
+    const pyMap = new Map();
+    vocab.forEach((v) => {
+      if (v.simp && !pyMap.has(v.simp)) pyMap.set(v.simp, v.pinyin);
+      if (v.trad && !pyMap.has(v.trad)) pyMap.set(v.trad, v.pinyin);
+    });
+    const tokenPinyin = (() => {
+      if (HF.tones && HF.tones.splitSyllables && ex.py) {
+        const pyClean = ex.py.replace(/[.,!?;:"'“”‘’()—\-…，。！？、；：]/g, ' ');
+        const syls = HF.tones.splitSyllables(pyClean);
+        const totalChars = simpTokens.reduce((acc, t) => acc + [...t].filter((c) => /[\u4e00-\u9fff]/.test(c)).length, 0);
+        if (syls.length === totalChars) {
+          let cursor = 0;
+          return simpTokens.map((t) => {
+            const len = [...t].filter((c) => /[\u4e00-\u9fff]/.test(c)).length;
+            const part = syls.slice(cursor, cursor + len).join(' ');
+            cursor += len;
+            return part;
+          });
+        }
+      }
+      return simpTokens.map((t) => pyMap.get(t) || '');
+    })();
     return {
       word: w,
       ex,
       simpTokens,
       tradTokens,
+      tokenPinyin,
     };
   }
 
@@ -1882,6 +1908,10 @@
       state.script = s === 'trad' ? 'trad' : 'simp';
       save();
       if (HF.cloud && HF.cloud.isSignedIn && HF.cloud.isSignedIn()) HF.cloud.syncProfile(state);
+    },
+    setShowPinyin(v) {
+      state.showPinyin = Boolean(v);
+      save();
     },
     setDailyGoal(g) {
       state.dailyGoal = Math.max(5, Math.min(50, Number(g) || 12));

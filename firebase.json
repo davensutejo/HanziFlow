@@ -48,7 +48,7 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json",
     "edition": "enterprise",
-    "database": "hanziflow",
+    "database": "hanziflow-db",
     "location": "asia-southeast1"
   }
 }
