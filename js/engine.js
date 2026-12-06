@@ -243,6 +243,12 @@
     if (state.today.date !== t) {
       state.today = { date: t, reviews: 0, xp: 0 };
     }
+    if (state.streak && state.streak.lastDate) {
+      const yStr = dateKeyFromMs(Date.now() - DAY_MS);
+      if (state.streak.lastDate < yStr && state.streak.count > 0) {
+        state.streak.count = 0;
+      }
+    }
   }
 
   function touchStudyStreak() {
@@ -317,7 +323,7 @@
   }
 
   function recordReview(id, isCorrect, xpGain = 12) {
-    touchStudyStreak();
+    ensureToday();
     const now = Date.now();
     const t = todayStr();
     const rec = Object.assign(
@@ -1866,6 +1872,7 @@
     const right = Math.max(0, Number(meta.right) || 0);
     const wrong = Math.max(0, Number(meta.wrong) || 0);
     const total = right + wrong;
+    if (total > 0) touchStudyStreak();
     const accuracy = total > 0 ? Math.round((right / total) * 100) : 100;
     const bonusXp = Math.max(0, Math.round(Number(meta.bonusXp) || 0));
     if (bonusXp > 0) addXp(bonusXp);

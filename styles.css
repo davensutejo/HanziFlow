@@ -1795,7 +1795,7 @@ button.hm-cell:focus-visible {
 .grind-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-sm);
   padding: var(--space-md);

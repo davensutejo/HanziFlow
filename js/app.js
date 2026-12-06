@@ -1115,6 +1115,7 @@
 
   function renderFlowSummary() {
     HF.sfx.play('complete');
+    const prevStreak = (HF.engine.getState().streak && HF.engine.getState().streak.count) || 0;
     const fin = HF.engine.recordFlowFinished(flow.maxCombo, {
       scope: flow.label || 'Smart flow',
       right: flow.right,
@@ -1125,6 +1126,9 @@
     handleBadges(fin.newBadges);
     flow.xpEarned += 30;
     refreshHeader();
+    if (((HF.engine.getState().streak && HF.engine.getState().streak.count) || 0) > prevStreak) {
+      pulseElement($('#hdr-streak-wrap'), 'is-ignited', 560);
+    }
 
     const totalQ = flow.right + flow.wrong;
     const acc = totalQ ? Math.round((flow.right / totalQ) * 100) : 100;
@@ -1981,6 +1985,7 @@
       return;
     }
     HF.sfx.play('blitzEnd');
+    const prevStreak = (HF.engine.getState().streak && HF.engine.getState().streak.count) || 0;
     const res = HF.engine.recordBlitzFinished(blitz.score, blitz.maxCombo, {
       kind: blitz.kind,
       right: blitz.right,
@@ -1989,6 +1994,9 @@
     });
     handleBadges(res.newBadges);
     refreshHeader();
+    if (((HF.engine.getState().streak && HF.engine.getState().streak.count) || 0) > prevStreak) {
+      pulseElement($('#hdr-streak-wrap'), 'is-ignited', 560);
+    }
     const acc = blitz.total ? Math.round((blitz.right / blitz.total) * 100) : 100;
 
     $('#arcade-stage').innerHTML = `
