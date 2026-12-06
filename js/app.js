@@ -3,6 +3,7 @@
   'use strict';
 
   const esc = (s) => HF.tones.escapeHtml(s);
+  const barScale = (r) => (r > 0 ? Math.max(0.02, Math.min(1, r)) : 0);
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
@@ -374,7 +375,7 @@
             ? `${st.dailyGoal - st.today.reviews} quick steps left today.`
             : 'One short session builds momentum.';
 
-      $('#level-xp-bar').style.transform = `scaleX(${Math.max(0.02, lv.pct / 100)})`;
+      $('#level-xp-bar').style.transform = `scaleX(${barScale(lv.pct / 100)})`;
       $('#level-xp-label').textContent = lv.next
         ? `${st.xp} / ${lv.next.minXp} XP to Lv.${lv.next.lv}`
         : `${st.xp} XP, top rank`;
@@ -708,7 +709,7 @@
 
           <div class="stack-xs">
             <div class="meter-track">
-              <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, pct / 100)})"></div>
+              <div class="meter-fill" style="transform:scaleX(${barScale(pct / 100)})"></div>
             </div>
             <div class="row-between">
               <span class="mono" style="font-size:var(--text-xs);color:var(--color-muted)">${fam} / ${slice.length} learned</span>
@@ -778,7 +779,7 @@
     if (!flow) return;
     const ratio = (flow.idx + (flow.answered ? 1 : 0)) / Math.max(1, flow.steps.length);
     $('#flow-progress-label').textContent = `Step ${Math.min(flow.idx + 1, flow.steps.length)} / ${flow.steps.length}`;
-    $('#flow-progress-bar').style.transform = `scaleX(${Math.max(0.06, Math.min(1, ratio))})`;
+    $('#flow-progress-bar').style.transform = `scaleX(${barScale(ratio)})`;
     const cp = $('#flow-combo-pill');
     cp.innerHTML = `${svg('flame', 13)}<span>${flow.combo}x</span>`;
     cp.className = `pill-badge mono ${
@@ -2041,7 +2042,7 @@
             <span class="mono" style="color:var(--color-muted)">${done}/${items.length} (${pct}%)</span>
           </div>
           <div class="meter-track">
-            <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, ratio)})"></div>
+            <div class="meter-fill" style="transform:scaleX(${barScale(ratio)})"></div>
           </div>
         </div>
       `;
@@ -2554,7 +2555,7 @@
             <span class="viz-num" style="color:var(--color-muted)">${tp.studied}/${tp.totalWords} words, ${attempts > 0 ? `${acc}% acc` : 'untested'}</span>
           </div>
           <div class="meter-track">
-            <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, covRatio)})"></div>
+            <div class="meter-fill" style="transform:scaleX(${barScale(covRatio)})"></div>
           </div>
         </div>
       `;
@@ -2979,7 +2980,7 @@
           <div style="font-size:var(--text-sm);font-weight:600;color:var(--color-ink)">${esc(st.name)} (${esc(st.boxDesc)})</div>
           <p style="font-size:var(--text-xs);color:var(--color-muted);line-height:1.45">${esc(st.desc)}</p>
           <div class="meter-track" style="margin-top:auto">
-            <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, ratio)})"></div>
+            <div class="meter-fill" style="transform:scaleX(${barScale(ratio)})"></div>
           </div>
         </div>
       `;
@@ -3044,7 +3045,7 @@
                         <span style="color:var(--color-mint-deep)">${np.mastered}/${np.total} mastered</span>
                       </div>
                       <div class="meter-track">
-                        <div class="meter-fill" style="transform:scaleX(${Math.max(0.03, np.familiarPlus / Math.max(1, np.total))})"></div>
+                        <div class="meter-fill" style="transform:scaleX(${barScale(np.familiarPlus / Math.max(1, np.total))})"></div>
                       </div>
                     </div>
                     <div class="row-inline" style="padding-top:var(--space-2xs)">
@@ -3092,7 +3093,7 @@
               <button type="button" data-grind-phase="${phase.id}" class="stock-btn stock-btn--compact" title="Endlessly grind all Phase ${phase.id} words">Grind phase</button>
             </div>
             <div class="meter-track" style="margin-top:var(--space-xs)">
-              <div class="meter-fill" style="transform:scaleX(${Math.max(0.02, pp.familiarPlus / Math.max(1, pp.total))})"></div>
+              <div class="meter-fill" style="transform:scaleX(${barScale(pp.familiarPlus / Math.max(1, pp.total))})"></div>
             </div>
             ${nodesHtml}
           </div>
@@ -3378,11 +3379,11 @@
       const wave = Math.floor(grind.count / 10) + 1;
       const inWave = grind.count % 10;
       $('#grind-cards-pill').textContent = `Wave ${wave}, ${grind.count} cards`;
-      $('#grind-progress-bar').style.transform = `scaleX(${Math.max(0.06, (inWave + (grind.answered ? 1 : 0)) / 10)})`;
+      $('#grind-progress-bar').style.transform = `scaleX(${barScale((inWave + (grind.answered ? 1 : 0)) / 10)})`;
     } else {
       const total = Math.max(1, grind.steps.length);
       $('#grind-cards-pill').textContent = `Step ${Math.min(grind.idx + 1, total)} / ${total}`;
-      $('#grind-progress-bar').style.transform = `scaleX(${Math.max(0.05, Math.min(1, (grind.idx + (grind.answered ? 1 : 0)) / total))})`;
+      $('#grind-progress-bar').style.transform = `scaleX(${barScale((grind.idx + (grind.answered ? 1 : 0)) / total)})`;
     }
     const attempts = grind.right + grind.wrong;
     const acc = attempts > 0 ? Math.round((grind.right / attempts) * 100) : 100;
