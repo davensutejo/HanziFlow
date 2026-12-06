@@ -456,6 +456,10 @@ body {
 .popover-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xs); padding-top: var(--space-2xs); }
 .popover-status { padding: var(--space-xs) var(--space-sm); }
 .popover-field-label { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--color-muted); margin-bottom: var(--space-2xs); }
+.settings-card-title { font-size: var(--text-title); font-weight: 600; color: var(--color-ink); }
+.settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.settings-label { font-size: var(--text-sm); font-weight: 600; color: var(--color-ink); }
+.settings-desc { font-size: var(--text-xs); color: var(--color-muted); max-width: 46ch; }
 .atlas-more-wrap { text-align: center; padding-top: var(--space-sm); }
 .char-chip-btn { min-height: 44px; padding: var(--space-2xs) var(--space-sm); text-align: left; }
 .speak-card-btn { flex-direction: column; align-items: flex-start; min-height: 44px; padding: var(--space-sm) var(--space-md); white-space: normal; text-align: left; gap: var(--space-3xs); }

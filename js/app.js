@@ -40,6 +40,7 @@
   }
 
   let activeTab = 'flow';
+  let lastStudyTab = 'flow';
   let flow = null;
   let grind = null;
   let grindTimer = null;
@@ -80,17 +81,6 @@
     modalReturnFocus.delete(backdropSel);
     if (prev && prev.isConnected && typeof prev.focus === 'function') {
       try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus(); }
-    }
-  }
-
-  function setAudioPopoverOpen(open, restoreFocus = false) {
-    const pop = $('#audio-popover');
-    const btn = $('#btn-audio-studio');
-    if (!pop) return;
-    pop.classList.toggle('is-hidden', !open);
-    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (!open && restoreFocus && btn && typeof btn.focus === 'function') {
-      try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
     }
   }
 
@@ -357,28 +347,17 @@
       $('#hdr-streak-wrap').classList.toggle('is-lit', streakCount > 0);
     }
     $('#hdr-xp').textContent = `${st.xp} XP`;
-    const isTrad = st.script === 'trad';
-    $('#script-badge-char').textContent = isTrad ? '繁' : '简';
-    $('#script-badge-label').textContent = isTrad ? 'Traditional' : 'Simplified';
-    const scriptBtn = $('#btn-script-toggle');
-    if (scriptBtn) {
-      scriptBtn.setAttribute('aria-label', isTrad ? 'Script: Traditional. Switch to Simplified' : 'Script: Simplified. Switch to Traditional');
-    }
-    const pyOn = showPinyin();
-    const pyBtn = $('#btn-pinyin-toggle');
-    if (pyBtn) {
-      pyBtn.classList.toggle('is-active-filter', pyOn);
-      pyBtn.setAttribute('aria-pressed', pyOn ? 'true' : 'false');
-      pyBtn.setAttribute('aria-label', pyOn ? 'Pinyin hints in questions: On. Switch off' : 'Pinyin hints in questions: Off. Switch on');
-    }
-    if ($('#pinyin-badge-label')) {
-      $('#pinyin-badge-label').textContent = pyOn ? 'On' : 'Off';
-    }
     const profBtn = $('#btn-profile');
     if (profBtn) {
-      profBtn.setAttribute('aria-label', `Progress and backup: ${streakCount} day streak, ${st.xp} XP`);
+      profBtn.setAttribute('aria-label', `Progress and badges: ${streakCount} day streak, ${st.xp} XP`);
     }
-    $('#sfx-icon').innerHTML = svg(sfx.enabled ? 'volume' : 'mute', 16);
+    const settingsBtn = $('#btn-settings');
+    if (settingsBtn) {
+      const onSettings = activeTab === 'settings';
+      settingsBtn.classList.toggle('is-active-filter', onSettings);
+      if (onSettings) settingsBtn.setAttribute('aria-current', 'page');
+      else settingsBtn.removeAttribute('aria-current');
+    }
 
     if ($('#hero-level-badge')) {
       $('#hero-level-badge').textContent = `Level ${lv.lv}, ${lv.name}`;
@@ -439,17 +418,40 @@
     }
   }
 
-  function renderAudioPopover() {
+  function renderSettingsView() {
+    const st = HF.engine.getState();
     const sfx = HF.sfx.getSettings();
     const sp = HF.speech.getPrefs();
+    const pyOn = showPinyin();
+
+    $$('[data-set-script]').forEach((b) => {
+      const on = b.dataset.setScript === st.script;
+      b.classList.toggle('is-active-filter', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+
+    const pyBtn = $('#setting-pinyin-toggle');
+    if (pyBtn) {
+      pyBtn.textContent = pyOn ? 'On' : 'Off';
+      pyBtn.classList.toggle('is-active-filter', pyOn);
+      pyBtn.setAttribute('aria-pressed', pyOn ? 'true' : 'false');
+    }
+
+    $$('[data-set-goal]').forEach((b) => {
+      const on = Number(b.dataset.setGoal) === Number(st.dailyGoal);
+      b.classList.toggle('is-active-filter', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
 
     const tSfx = $('#toggle-sfx');
-    tSfx.textContent = sfx.enabled ? 'On' : 'Off';
-    tSfx.classList.toggle('is-active-filter', sfx.enabled);
-    tSfx.setAttribute('aria-pressed', sfx.enabled ? 'true' : 'false');
+    if (tSfx) {
+      tSfx.textContent = sfx.enabled ? 'On' : 'Off';
+      tSfx.classList.toggle('is-active-filter', sfx.enabled);
+      tSfx.setAttribute('aria-pressed', sfx.enabled ? 'true' : 'false');
+    }
 
-    $('#sfx-volume').value = Math.round(sfx.volume * 100);
-    $('#sfx-vol-label').textContent = `${Math.round(sfx.volume * 100)}%`;
+    if ($('#sfx-volume')) $('#sfx-volume').value = Math.round(sfx.volume * 100);
+    if ($('#sfx-vol-label')) $('#sfx-vol-label').textContent = `${Math.round(sfx.volume * 100)}%`;
 
     $$('.sfx-theme-btn').forEach((b) => {
       const on = b.dataset.sfxTheme === sfx.theme;
@@ -458,9 +460,11 @@
     });
 
     const tAuto = $('#toggle-autoplay');
-    tAuto.textContent = sp.autoPlay ? 'On' : 'Off';
-    tAuto.classList.toggle('is-active-filter', sp.autoPlay);
-    tAuto.setAttribute('aria-pressed', sp.autoPlay ? 'true' : 'false');
+    if (tAuto) {
+      tAuto.textContent = sp.autoPlay ? 'On' : 'Off';
+      tAuto.classList.toggle('is-active-filter', sp.autoPlay);
+      tAuto.setAttribute('aria-pressed', sp.autoPlay ? 'true' : 'false');
+    }
 
     $$('.rate-btn').forEach((b) => {
       const on = Number(b.dataset.rate) === Number(sp.rate);
@@ -474,6 +478,14 @@
       srcEl.textContent = info.mode === 'studio'
         ? `Studio neural audio active (${info.clipCount} clips, ${info.voice}). Browser voice used as fallback.`
         : 'Using device browser TTS. Generate static neural MP3s into audio/ for studio voice on every device.';
+    }
+
+    const syncEl = $('#settings-sync-status');
+    if (syncEl) {
+      const cst = HF.cloud && HF.cloud.getStatus ? HF.cloud.getStatus() : { status: 'guest', detail: '', user: null };
+      syncEl.textContent = cst.user
+        ? `${cst.user.email || cst.user.displayName || 'Signed in'} — ${cst.detail || 'Cloud sync active'}`
+        : (cst.detail || 'Saved locally in this browser. Sign in to sync across devices.');
     }
 
     populateVoiceSelect();
@@ -523,7 +535,7 @@
     if (activeTab === 'flow' && flow) return true;
     if (activeTab === 'roadmap' && grind && !grind.finished) return true;
     if (modalWordId || deckState) return true;
-    const modals = ['#word-modal', '#profile-modal', '#auth-modal', '#audio-popover'];
+    const modals = ['#word-modal', '#profile-modal', '#auth-modal'];
     if (modals.some((sel) => {
       const el = $(sel);
       return el && !el.classList.contains('is-hidden');
@@ -624,6 +636,7 @@
   function switchTab(tab) {
     if (blitz && blitz.active && tab !== 'arcade') stopBlitz(false);
     if (grind && tab !== 'roadmap') pauseGrindTimers();
+    if (tab !== 'settings') lastStudyTab = tab;
     activeTab = tab;
     HF.sfx.play('tap');
 
@@ -633,16 +646,22 @@
       if (isCur) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    ['flow', 'roadmap', 'atlas', 'lab', 'arcade', 'analytics'].forEach((t) => {
+    ['flow', 'roadmap', 'atlas', 'lab', 'arcade', 'analytics', 'settings'].forEach((t) => {
       const sec = $(`#view-${t}`);
       if (sec) sec.classList.toggle('is-hidden', t !== tab);
     });
+    refreshHeader();
 
-    if (tab === 'flow' && !flow) {
-      renderFlowDashboard();
+    if (tab === 'flow') {
+      if (flow) renderFlowStep();
+      else renderFlowDashboard();
     } else if (tab === 'roadmap') {
-      if (grind) resumeGrindTimers();
-      else renderRoadmapView();
+      if (grind) {
+        resumeGrindTimers();
+        if (!grind.finished) renderGrindCard();
+      } else {
+        renderRoadmapView();
+      }
     } else if (tab === 'atlas') {
       renderAtlas();
     } else if (tab === 'lab') {
@@ -652,6 +671,8 @@
       if (!blitz || !blitz.active) renderArcadeLobby();
     } else if (tab === 'analytics') {
       renderAnalyticsView();
+    } else if (tab === 'settings') {
+      renderSettingsView();
     }
     resetBottomNavScrollState();
   }
@@ -3996,56 +4017,86 @@
       b.addEventListener('click', () => switchTab(b.dataset.tab));
     });
 
-    $('#btn-script-toggle').addEventListener('click', () => {
-      const cur = HF.engine.getState().script;
-      HF.engine.setScript(cur === 'simp' ? 'trad' : 'simp');
-      HF.sfx.play('pop');
-      refreshHeader();
-      if (activeTab === 'flow' && !flow) renderFlowDashboard();
-      else if (activeTab === 'flow' && flow) renderFlowStep();
-      else if (activeTab === 'roadmap' && !grind) renderRoadmapView();
-      else if (activeTab === 'roadmap' && grind && !grind.finished) renderGrindCard();
-      else if (activeTab === 'atlas') renderAtlas();
-      else if (activeTab === 'lab') renderLab();
-      else if (activeTab === 'analytics') renderAnalyticsView();
-      if (modalWordId) openWordModal(modalWordId);
-      if (deckState) renderFlipDeck();
+    $('#btn-settings').addEventListener('click', () => {
+      switchTab(activeTab === 'settings' ? (lastStudyTab || 'flow') : 'settings');
     });
-
-    $('#btn-pinyin-toggle').addEventListener('click', () => {
+    $('#btn-settings-back').addEventListener('click', () => {
+      switchTab(lastStudyTab || 'flow');
+    });
+    $$('[data-set-script]').forEach((b) => {
+      b.addEventListener('click', () => {
+        HF.engine.setScript(b.dataset.setScript);
+        HF.sfx.play('pop');
+        renderSettingsView();
+        refreshHeader();
+      });
+    });
+    $('#setting-pinyin-toggle').addEventListener('click', () => {
       HF.engine.setShowPinyin(!showPinyin());
       HF.sfx.play('pop');
-      refreshHeader();
-      if (activeTab === 'flow' && flow) renderFlowStep();
-      else if (activeTab === 'roadmap' && grind && !grind.finished) renderGrindCard();
-      else if (activeTab === 'lab') renderLab();
-      else if (activeTab === 'arcade' && blitz && blitz.active) renderBlitzCard();
-      if (deckState) renderFlipDeck();
+      renderSettingsView();
     });
-
-    $('#btn-audio-studio').addEventListener('click', (e) => {
-      e.stopPropagation();
-      HF.sfx.play('tap');
-      const pop = $('#audio-popover');
-      const willOpen = pop.classList.contains('is-hidden');
-      if (willOpen) renderAudioPopover();
-      setAudioPopoverOpen(willOpen, !willOpen);
+    $$('[data-set-goal]').forEach((b) => {
+      b.addEventListener('click', () => {
+        HF.engine.setDailyGoal(Number(b.dataset.setGoal));
+        HF.sfx.play('tap');
+        renderSettingsView();
+        refreshHeader();
+      });
     });
-    $('#btn-close-audio').addEventListener('click', () => {
-      HF.sfx.play('tap');
-      setAudioPopoverOpen(false, true);
+    $('#settings-open-auth').addEventListener('click', () => openAuthModal('signin'));
+    $('#settings-export').addEventListener('click', () => {
+      const blob = new Blob([HF.engine.exportJSON()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hanziflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      HF.sfx.play('pop');
     });
-    document.addEventListener('click', (e) => {
-      const pop = $('#audio-popover');
-      if (pop && !pop.classList.contains('is-hidden') && !pop.contains(e.target) && !e.target.closest('#btn-audio-studio')) {
-        setAudioPopoverOpen(false, false);
+    $('#settings-import').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          HF.engine.importJSON(String(reader.result));
+          HF.sfx.play('mastered');
+          refreshHeader();
+          renderSettingsView();
+          showToast('Backup imported cleanly', 'check', 'mint');
+        } catch (err) {
+          HF.sfx.play('wrong');
+          showToast(err.message, 'x', 'error');
+        }
+      };
+      reader.readAsText(file);
+    });
+    let settingsResetArmed = false;
+    $('#settings-reset').addEventListener('click', (e) => {
+      if (!settingsResetArmed) {
+        settingsResetArmed = true;
+        e.currentTarget.textContent = 'Tap again to erase all';
+        HF.sfx.play('wrong');
+        setTimeout(() => {
+          settingsResetArmed = false;
+          if ($('#settings-reset')) $('#settings-reset').textContent = 'Reset progress';
+        }, 4000);
+        return;
       }
+      HF.engine.resetAll();
+      settingsResetArmed = false;
+      e.currentTarget.textContent = 'Reset progress';
+      refreshHeader();
+      renderSettingsView();
+      showToast('Progress reset', 'refresh', 'amber');
     });
 
     $('#toggle-sfx').addEventListener('click', () => {
       const cur = HF.sfx.getSettings().enabled;
       HF.sfx.setEnabled(!cur);
-      renderAudioPopover();
+      renderSettingsView();
       refreshHeader();
     });
     $('#sfx-volume').addEventListener('input', (e) => {
@@ -4056,13 +4107,13 @@
     $$('.sfx-theme-btn').forEach((b) => {
       b.addEventListener('click', () => {
         HF.sfx.setTheme(b.dataset.sfxTheme);
-        renderAudioPopover();
+        renderSettingsView();
       });
     });
     $('#toggle-autoplay').addEventListener('click', () => {
       HF.speech.setAutoPlay(!HF.speech.getPrefs().autoPlay);
       HF.sfx.play('tap');
-      renderAudioPopover();
+      renderSettingsView();
     });
     $('#voice-select').addEventListener('change', (e) => {
       HF.speech.setVoice(e.target.value);
@@ -4072,7 +4123,7 @@
       b.addEventListener('click', () => {
         HF.speech.setRate(Number(b.dataset.rate));
         HF.sfx.play('tap');
-        renderAudioPopover();
+        renderSettingsView();
         HF.speech.speak('你好，今天学习中文。');
       });
     });
@@ -4084,7 +4135,7 @@
       });
     });
     HF.speech.onVoicesChange(populateVoiceSelect);
-    if (HF.speech.onManifestChange) HF.speech.onManifestChange(renderAudioPopover);
+    if (HF.speech.onManifestChange) HF.speech.onManifestChange(renderSettingsView);
 
     $('#btn-profile').addEventListener('click', openProfileModal);
     $('#profile-modal').addEventListener('click', (e) => {
@@ -4244,11 +4295,6 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        const openPop = $('#audio-popover') && !$('#audio-popover').classList.contains('is-hidden');
-        if (openPop) {
-          setAudioPopoverOpen(false, true);
-          return;
-        }
         if (modalWordId || deckState) { closeWordModal(); return; }
         if ($('#profile-modal') && !$('#profile-modal').classList.contains('is-hidden')) {
           closeDialogFocus('#profile-modal');
@@ -4364,6 +4410,7 @@
     if (HF.cloud) {
       HF.cloud.onStatusChange((st) => {
         updateAuthUI(st);
+        if (activeTab === 'settings') renderSettingsView();
       });
       HF.cloud.init((merged, st) => {
         if (st && st.user && HF.engine.activateCloudUser) {
@@ -4378,6 +4425,7 @@
         else if (activeTab === 'atlas') renderAtlas();
         else if (activeTab === 'analytics') renderAnalyticsView();
         else if (activeTab === 'arcade' && (!blitz || !blitz.active)) renderArcadeLobby();
+        else if (activeTab === 'settings') renderSettingsView();
         if (!$('#auth-modal').classList.contains('is-hidden')) openAuthModal();
       });
     }

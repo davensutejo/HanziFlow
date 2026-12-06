@@ -391,12 +391,16 @@
       due,
       lastSeen: Math.max(a.lastSeen || 0, b.lastSeen || 0),
       starred: Boolean(a.starred || b.starred),
+      streak: a.streak || 0,
+      bestStreak: a.bestStreak || 0,
+      lastPromotedAt: a.lastPromotedAt || 0,
+      history: Array.isArray(a.history) ? a.history : [],
     };
   }
 
   async function syncOnSignIn(user) {
     const uid = user.uid;
-    const localState = HF.engine.getStateForCloud ? HF.engine.getStateForCloud() : HF.engine.getState();
+    const localState = HF.engine.getStateForCloud ? HF.engine.getStateForCloud(uid) : HF.engine.getState();
     const userRef = sdk.fs.doc(db, 'users', uid);
 
     const [userSnap, wordsSnap, dailySnap] = await Promise.all([
@@ -491,6 +495,7 @@
 
     const mergedState = {
       script: cloudUser ? cloudUser.script : localState.script,
+      showPinyin: localState.showPinyin !== false,
       dailyGoal: cloudUser ? cloudUser.dailyGoal : localState.dailyGoal,
       xp: Math.max(localState.xp || 0, (cloudUser && cloudUser.xp) || 0),
       bestCombo: Math.max(localState.bestCombo || 0, (cloudUser && cloudUser.bestCombo) || 0),
@@ -502,6 +507,8 @@
       badges: mergedBadges,
       words: mergedWords,
       dailyHistory: mergedDaily,
+      toneDaily: localState.toneDaily || {},
+      growthLog: localState.growthLog || [],
       recentSessions: localState.recentSessions || [],
     };
 

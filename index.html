@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&family=Noto+Sans+SC:wght@500;700&family=Noto+Sans+TC:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261206" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -58,78 +58,17 @@
       </nav>
 
       <div class="header-utils">
-        <button type="button" id="btn-script-toggle" class="stock-btn stock-btn--compact" title="Toggle Simplified or Traditional script" aria-label="Script: Simplified. Switch to Traditional">
-          <span class="hanzi" id="script-badge-char">简</span>
-          <span class="hide-sm" id="script-badge-label">Simplified</span>
-        </button>
-
-        <button type="button" id="btn-pinyin-toggle" class="stock-btn stock-btn--compact is-active-filter" title="Toggle pinyin hints in questions" aria-pressed="true" aria-label="Pinyin hints in questions: On. Switch off">
-          <span class="mono">pīn</span>
-          <span class="hide-sm" id="pinyin-badge-label">On</span>
-        </button>
-
-        <button type="button" id="btn-audio-studio" class="stock-btn stock-btn--compact" title="Sound and voice studio" aria-label="Sound and voice studio" aria-haspopup="dialog" aria-expanded="false" aria-controls="audio-popover">
-          <span id="sfx-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-          </span>
-          <span class="hide-sm">Audio</span>
-        </button>
-
-        <div id="audio-popover" class="audio-popover is-hidden modal-pop" role="dialog" aria-labelledby="audio-popover-title">
-          <div class="stack-sm">
-            <div class="row-between">
-              <h2 id="audio-popover-title" style="font-size:var(--text-title)">Sound and voice studio</h2>
-              <button type="button" id="btn-close-audio" class="stock-btn stock-btn--compact">Done</button>
-            </div>
-            <div class="row-between">
-              <span style="font-size:var(--text-xs)">Tactile sound FX</span>
-              <button type="button" id="toggle-sfx" class="stock-btn stock-btn--compact">On</button>
-            </div>
-            <div>
-              <div class="popover-field-label">
-                <label for="sfx-volume">SFX volume</label>
-                <span id="sfx-vol-label" class="mono">72%</span>
-              </div>
-              <input id="sfx-volume" type="range" min="0" max="100" value="72" class="range-slider" />
-            </div>
-            <div class="row-between">
-              <span style="font-size:var(--text-xs)">SFX palette</span>
-              <div class="row-inline--2xs">
-                <button type="button" data-sfx-theme="jade" class="sfx-theme-btn stock-btn stock-btn--compact">Jade</button>
-                <button type="button" data-sfx-theme="studio" class="sfx-theme-btn stock-btn stock-btn--compact">Studio</button>
-              </div>
-            </div>
-            <hr class="popover-rule" />
-            <div class="row-between">
-              <span style="font-size:var(--text-xs)">Auto-speak cards</span>
-              <button type="button" id="toggle-autoplay" class="stock-btn stock-btn--compact">On</button>
-            </div>
-            <div class="stack-2xs">
-              <div id="audio-source-status" class="tip-well popover-status"></div>
-              <label for="voice-select" style="font-size:var(--text-xs);color:var(--color-muted)">Mandarin voice</label>
-              <select id="voice-select" class="field-select w-full" aria-label="Mandarin voice"></select>
-            </div>
-            <div class="row-between">
-              <span style="font-size:var(--text-xs)">Speech speed</span>
-              <div class="row-inline--2xs">
-                <button type="button" data-rate="0.65" class="rate-btn stock-btn stock-btn--compact">0.65x</button>
-                <button type="button" data-rate="0.9" class="rate-btn stock-btn stock-btn--compact">0.9x</button>
-                <button type="button" data-rate="1.05" class="rate-btn stock-btn stock-btn--compact">1.05x</button>
-              </div>
-            </div>
-            <div class="popover-actions">
-              <button type="button" id="btn-test-chime" class="stock-btn stock-btn--compact stock-btn--mint">Test chime</button>
-              <button type="button" id="btn-test-voice" class="stock-btn stock-btn--compact">Test voice</button>
-            </div>
-          </div>
-        </div>
-
-        <button type="button" id="btn-profile" class="stock-btn stock-btn--compact" title="Your Mandarin progress and backup" aria-label="Your Mandarin progress and backup">
+        <button type="button" id="btn-profile" class="stock-btn stock-btn--compact" title="Your Mandarin progress and badges" aria-label="Your Mandarin progress and badges">
           <span class="streak-pill mono" id="hdr-streak-wrap">
             <svg class="streak-flame" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A4.5 4.5 0 0 0 13 19a4.5 4.5 0 0 0 4.5-4.5c0-3-2.5-5-4-7.5-1.5 2-2 3.5-2 3.5s-1-1-1.5-2.5c-1.2 1.5-1.5 3.5-1.5 6.5z"/></svg>
             <span id="hdr-streak">0d</span>
           </span>
           <span class="mono" id="hdr-xp" style="color:var(--color-mint-deep)">0 XP</span>
+        </button>
+
+        <button type="button" id="btn-settings" class="stock-btn stock-btn--compact" title="Study, pinyin, and audio settings" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="hide-sm">Settings</span>
         </button>
 
         <button type="button" id="btn-auth" class="stock-btn stock-btn--compact" title="Account sign in and cloud sync">
@@ -351,6 +290,143 @@
         <div id="grind-card-stage"></div>
       </div>
     </section>
+
+    <section id="view-settings" class="narrow-wrap stack-md is-hidden">
+      <div class="section-bar">
+        <div>
+          <h2 class="section-heading">Settings</h2>
+          <p class="section-sub">Customize script, pinyin hints, audio playback, daily goals, and backups.</p>
+        </div>
+        <button type="button" id="btn-settings-back" class="stock-btn stock-btn--compact">Back to study</button>
+      </div>
+
+      <div class="paper-sheet stack-md">
+        <h3 class="settings-card-title">Learning preferences</h3>
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Character script</div>
+            <div class="settings-desc">Switch between Simplified (Mainland) and Traditional (Taiwan / Hong Kong) characters.</div>
+          </div>
+          <div class="row-inline--2xs">
+            <button type="button" data-set-script="simp" class="stock-btn stock-btn--compact" aria-pressed="true"><span class="hanzi">简</span><span>Simplified</span></button>
+            <button type="button" data-set-script="trad" class="stock-btn stock-btn--compact" aria-pressed="false"><span class="hanzi">繁</span><span>Traditional</span></button>
+          </div>
+        </div>
+
+        <hr class="popover-rule" />
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Pinyin hints in questions</div>
+            <div class="settings-desc">Show tone-colored pinyin on quiz options, cloze sentences, Sentence Lab tiles, Blitz prompts, and flashcard fronts.</div>
+          </div>
+          <button type="button" id="setting-pinyin-toggle" class="stock-btn stock-btn--compact is-active-filter" aria-pressed="true">On</button>
+        </div>
+
+        <hr class="popover-rule" />
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Daily rhythm goal</div>
+            <div class="settings-desc">Target review steps per day for your daily ring.</div>
+          </div>
+          <div class="row-inline--2xs">
+            <button type="button" data-set-goal="8" class="stock-btn stock-btn--compact" aria-pressed="false">8/day</button>
+            <button type="button" data-set-goal="12" class="stock-btn stock-btn--compact is-active-filter" aria-pressed="true">12/day</button>
+            <button type="button" data-set-goal="20" class="stock-btn stock-btn--compact" aria-pressed="false">20/day</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="paper-sheet stack-md">
+        <h3 class="settings-card-title">Sound and voice studio</h3>
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Tactile sound FX</div>
+            <div class="settings-desc">Chimes, pentatonic combos, and tactile card clicks.</div>
+          </div>
+          <button type="button" id="toggle-sfx" class="stock-btn stock-btn--compact">On</button>
+        </div>
+
+        <div>
+          <div class="popover-field-label">
+            <label for="sfx-volume">SFX volume</label>
+            <span id="sfx-vol-label" class="mono">72%</span>
+          </div>
+          <input id="sfx-volume" type="range" min="0" max="100" value="72" class="range-slider" />
+        </div>
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">SFX palette</div>
+            <div class="settings-desc">Choose between pentatonic Jade chimes or subtle Studio clicks.</div>
+          </div>
+          <div class="row-inline--2xs">
+            <button type="button" data-sfx-theme="jade" class="sfx-theme-btn stock-btn stock-btn--compact">Jade</button>
+            <button type="button" data-sfx-theme="studio" class="sfx-theme-btn stock-btn stock-btn--compact">Studio</button>
+          </div>
+        </div>
+
+        <hr class="popover-rule" />
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Auto-speak cards</div>
+            <div class="settings-desc">Automatically play Mandarin pronunciation when a new card appears.</div>
+          </div>
+          <button type="button" id="toggle-autoplay" class="stock-btn stock-btn--compact">On</button>
+        </div>
+
+        <div class="stack-2xs">
+          <div id="audio-source-status" class="tip-well popover-status"></div>
+          <label for="voice-select" class="settings-desc">Fallback browser voice</label>
+          <select id="voice-select" class="field-select w-full" aria-label="Fallback browser voice"></select>
+        </div>
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Speech speed</div>
+            <div class="settings-desc">Playback speed for Mandarin audio clips.</div>
+          </div>
+          <div class="row-inline--2xs">
+            <button type="button" data-rate="0.65" class="rate-btn stock-btn stock-btn--compact">0.65x</button>
+            <button type="button" data-rate="0.9" class="rate-btn stock-btn stock-btn--compact">0.9x</button>
+            <button type="button" data-rate="1.05" class="rate-btn stock-btn stock-btn--compact">1.05x</button>
+          </div>
+        </div>
+
+        <div class="popover-actions">
+          <button type="button" id="btn-test-chime" class="stock-btn stock-btn--compact stock-btn--mint">Test chime</button>
+          <button type="button" id="btn-test-voice" class="stock-btn stock-btn--compact">Test voice</button>
+        </div>
+      </div>
+
+      <div class="paper-sheet stack-md">
+        <h3 class="settings-card-title">Cloud sync and backups</h3>
+
+        <div class="settings-row">
+          <div class="stack-3xs">
+            <div class="settings-label">Cloud account</div>
+            <div id="settings-sync-status" class="settings-desc">Saved locally in this browser.</div>
+          </div>
+          <button type="button" id="settings-open-auth" class="stock-btn stock-btn--compact">Account and sync</button>
+        </div>
+
+        <hr class="popover-rule" />
+
+        <div class="row-between--wrap">
+          <div class="row-inline--wrap">
+            <button type="button" id="settings-export" class="stock-btn stock-btn--compact">Export JSON</button>
+            <label class="stock-btn stock-btn--compact" style="cursor:pointer">
+              Import JSON <input id="settings-import" type="file" accept=".json" class="visually-hidden" />
+            </label>
+          </div>
+          <button type="button" id="settings-reset" class="stock-btn stock-btn--compact stock-btn--danger">Reset progress</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div id="word-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="Word details">
@@ -370,12 +446,12 @@
     <div class="mono">Shortcuts: 1 to 4 answer, Space speak, Enter next, Esc close</div>
   </footer>
 
-  <script defer src="js/data.js"></script>
-  <script defer src="js/sfx.js"></script>
-  <script defer src="js/speech.js"></script>
-  <script defer src="js/tones.js"></script>
-  <script defer src="js/engine.js"></script>
-  <script defer src="js/firebase-cloud.js"></script>
-  <script defer src="js/app.js"></script>
+  <script defer src="js/data.js?v=20261206"></script>
+  <script defer src="js/sfx.js?v=20261206"></script>
+  <script defer src="js/speech.js?v=20261206"></script>
+  <script defer src="js/tones.js?v=20261206"></script>
+  <script defer src="js/engine.js?v=20261206"></script>
+  <script defer src="js/firebase-cloud.js?v=20261206"></script>
+  <script defer src="js/app.js?v=20261206"></script>
 </body>
 </html>

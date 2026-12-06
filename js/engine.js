@@ -1276,10 +1276,11 @@
     };
   }
 
-  function getStateForCloud() {
+  function getStateForCloud(uid) {
     const guest = safeLoad(GUEST_KEY);
-    if (activeKey === GUEST_KEY) return guest;
-    const current = safeLoad(activeKey);
+    const targetKey = uid ? userKey(uid) : activeKey;
+    if (targetKey === GUEST_KEY) return guest;
+    const current = safeLoad(targetKey);
     const hasGuestProgress = Object.keys(guest.words || {}).length > 0 || (guest.xp || 0) > 0;
     if (!hasGuestProgress) return current;
     return mergeStates(current, guest);
@@ -1287,11 +1288,12 @@
 
   function activateCloudUser(uid, cloudMergedState) {
     const uKey = userKey(uid);
+    const existingLocal = getStateForCloud(uid);
     activeKey = uKey;
     if (cloudMergedState && typeof cloudMergedState === 'object') {
-      state = normalizeState(Object.assign(defaultState(), cloudMergedState));
+      state = mergeStates(existingLocal, normalizeState(Object.assign(defaultState(), cloudMergedState)));
     } else {
-      state = getStateForCloud();
+      state = existingLocal;
     }
     ensureToday();
     save();
