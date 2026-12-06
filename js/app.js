@@ -53,6 +53,8 @@
   let labStartedAt = 0;
   let labWrongAttempts = 0;
   let blitz = null;
+  let blitzTimer = null;
+  let blitzTimed = false;
   let deckState = null;
 
   const modalReturnFocus = new Map();
@@ -1799,7 +1801,7 @@
     });
   }
 
-  /* ---------- VIEW 4: HARMONIC BLITZ PRACTICE ---------- */
+  /* ---------- VIEW 4: HARMONIC BLITZ ---------- */
   function renderArcadeLobby() {
     const st = HF.engine.getState();
     $('#arcade-stage').innerHTML = `
@@ -1807,10 +1809,16 @@
         <div style="width:56px;height:56px;border-radius:var(--radius-stock);background-color:var(--color-accent);border:1px solid var(--color-accent-deep);display:grid;place-items:center">
           ${svg('music', 24)}
         </div>
-        <h2 class="section-heading">Harmonic blitz practice</h2>
+        <h2 class="section-heading">Harmonic blitz</h2>
         <p style="font-size:var(--text-sm);color:var(--color-muted);max-width:46ch">
-          Untimed endless practice. Chain answers at your own pace to climb the Chinese pentatonic scale and stop whenever you are ready.
+          ${blitzTimed
+            ? '45-second rapid flow. Chain answers to climb the Chinese pentatonic scale and beat your high score.'
+            : 'Untimed endless practice. Chain answers at your own pace and tap Finish & save whenever you are ready.'}
         </p>
+        <div class="row-center--sm" role="group" aria-label="Blitz pacing mode">
+          <button type="button" data-blitz-pace="untimed" class="stock-btn stock-btn--compact ${!blitzTimed ? 'is-active-filter' : ''}" aria-pressed="${!blitzTimed ? 'true' : 'false'}">Untimed practice</button>
+          <button type="button" data-blitz-pace="timed" class="stock-btn stock-btn--compact ${blitzTimed ? 'is-active-filter' : ''}" aria-pressed="${blitzTimed ? 'true' : 'false'}">Timed (45s)</button>
+        </div>
         <div class="row-center--sm">
           <span class="pill-badge pill-badge--pear mono">${svg('trophy', 13)} Best score: ${st.bestBlitz || 0}</span>
           <span class="pill-badge pill-badge--mint mono">${svg('flame', 13)} Best combo: ${st.bestCombo || 0}x</span>
@@ -1820,30 +1828,42 @@
       <div class="usage-grid">
         <button type="button" data-blitz-kind="meaning" class="stock-btn speak-card-btn speak-card-btn--lg">
           <span style="color:var(--color-mint-deep)">${svg('bolt', 20)}</span>
-          <span style="font-size:var(--text-md);font-weight:600">Meaning snap practice</span>
-          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">Endless high-frequency words with no countdown. Pick the English meaning at your own pace.</span>
+          <span style="font-size:var(--text-md);font-weight:600">Meaning snap</span>
+          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">${blitzTimed ? 'See and hear high-frequency words, then pick the English meaning fast.' : 'Endless high-frequency words with no countdown. Pick the English meaning at your own pace.'}</span>
         </button>
         <button type="button" data-blitz-kind="tone" class="stock-btn speak-card-btn speak-card-btn--lg">
           <span style="color:var(--color-accent-2)">${svg('headphones', 20)}</span>
-          <span style="font-size:var(--text-md);font-weight:600">Tone ear practice</span>
-          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">Listen to Mandarin pronunciation and match the exact tone pattern with no timer pressure.</span>
+          <span style="font-size:var(--text-md);font-weight:600">Tone ear</span>
+          <span style="font-size:var(--text-xs);color:var(--color-muted);font-weight:500">${blitzTimed ? 'Listen to Mandarin pronunciation and match the exact tone pattern before time runs out.' : 'Listen to Mandarin pronunciation and match the exact tone pattern with no timer pressure.'}</span>
         </button>
       </div>
     `;
 
+    $$('[data-blitz-pace]').forEach((b) => {
+      b.addEventListener('click', () => {
+        blitzTimed = b.dataset.blitzPace === 'timed';
+        HF.sfx.play('tap');
+        renderArcadeLobby();
+      });
+    });
+
     $$('[data-blitz-kind]').forEach((b) => {
-      b.addEventListener('click', () => startBlitz(b.dataset.blitzKind));
+      b.addEventListener('click', () => startBlitz(b.dataset.blitzKind, blitzTimed));
     });
   }
 
-  function startBlitz(kind) {
+  function startBlitz(kind, timed = blitzTimed) {
     const vocab = HF.VOCAB || [];
     const familiar = vocab.filter((w) => HF.engine.getStatus(w.id) !== 'new');
     const pool = familiar.length >= 16 ? familiar : vocab.slice(0, 120);
 
+    if (blitzTimer) { clearInterval(blitzTimer); blitzTimer = null; }
+
     blitz = {
       active: true,
       kind,
+      timed: Boolean(timed),
+      timeLeft: timed ? 45 : null,
       pool,
       startedAt: Date.now(),
       score: 0,
@@ -1857,6 +1877,19 @@
 
     HF.sfx.play('blitzStart');
     nextBlitzQ();
+
+    if (blitz.timed) {
+      blitzTimer = setInterval(() => {
+        if (!blitz || !blitz.active) return;
+        blitz.timeLeft--;
+        if (blitz.timeLeft <= 5 && blitz.timeLeft > 0) HF.sfx.play('tick');
+        const tEl = $('#blitz-timer');
+        if (tEl) tEl.textContent = `${blitz.timeLeft}s`;
+        if (blitz.timeLeft <= 0) {
+          stopBlitz(true);
+        }
+      }, 1000);
+    }
   }
 
   function nextBlitzQ() {
@@ -1898,15 +1931,18 @@
     if (!blitz || !blitz.active) return;
     const q = blitz.current;
     const w = q.word;
-    const finishLabel = blitz.total > 0 ? 'Finish & save' : 'Back';
+    const quitIcon = !blitz.timed && blitz.total > 0 ? 'check' : 'x';
+    const quitLabel = blitz.timed ? 'Quit' : (blitz.total > 0 ? 'Finish & save' : 'Back');
 
     $('#arcade-stage').innerHTML = `
       <div class="row-between--wrap">
-        <button type="button" id="blitz-quit" class="stock-btn stock-btn--compact">${svg(blitz.total > 0 ? 'check' : 'x', 14)}<span>${finishLabel}</span></button>
+        <button type="button" id="blitz-quit" class="stock-btn stock-btn--compact">${svg(quitIcon, 14)}<span>${quitLabel}</span></button>
         <div class="row-inline mono">
           <span class="pill-badge pill-badge--mint">Score: ${blitz.score}</span>
           <span class="pill-badge ${blitz.combo >= 3 ? 'pill-badge--pear' : ''}">${svg('flame', 13)} ${blitz.combo}x</span>
-          <span class="pill-badge pill-badge--blue">${blitz.right}/${blitz.total} hits</span>
+          ${blitz.timed
+            ? `<span id="blitz-timer" class="pill-badge pill-badge--coral">${blitz.timeLeft}s</span>`
+            : `<span class="pill-badge pill-badge--blue">${blitz.right}/${blitz.total} hits</span>`}
         </div>
       </div>
 
@@ -1939,7 +1975,7 @@
       </div>
     `;
 
-    $('#blitz-quit').addEventListener('click', () => stopBlitz(blitz.total > 0));
+    $('#blitz-quit').addEventListener('click', () => stopBlitz(!blitz.timed && blitz.total > 0));
     $('#blitz-speak').addEventListener('click', () => speakWord(w, $('#blitz-speak'), false));
     if (HF.speech.getPrefs().autoPlay) speakWord(w, $('#blitz-speak'), false);
 
@@ -1978,6 +2014,7 @@
   }
 
   function stopBlitz(showResults) {
+    if (blitzTimer) { clearInterval(blitzTimer); blitzTimer = null; }
     if (!blitz) return;
     blitz.active = false;
     HF.speech.stop();
@@ -2006,17 +2043,17 @@
           ${svg(res.isRecord ? 'trophy' : 'music', 28)}
         </div>
         <div class="stack-xs" style="align-items:center">
-          <span class="pill-badge pill-badge--pear">${res.isRecord ? 'New personal best' : 'Practice complete'}</span>
+          <span class="pill-badge pill-badge--pear">${res.isRecord ? 'New personal best' : (blitz.timed ? 'Blitz complete' : 'Practice complete')}</span>
           <h2 style="font-size:var(--text-3xl)" class="mono">${blitz.score} pts</h2>
           <p style="font-size:var(--text-xs);color:var(--color-muted)">${blitz.right} / ${blitz.total} hits (${acc}%), max combo ${blitz.maxCombo}x</p>
         </div>
         <div class="row-center--sm">
-          <button type="button" id="blitz-again" class="stock-btn stock-btn--primary">Practice again</button>
+          <button type="button" id="blitz-again" class="stock-btn stock-btn--primary">Play again</button>
           <button type="button" id="blitz-lobby" class="stock-btn">Change mode</button>
         </div>
       </div>
     `;
-    $('#blitz-again').addEventListener('click', () => startBlitz(blitz.kind));
+    $('#blitz-again').addEventListener('click', () => startBlitz(blitz.kind, blitz.timed));
     $('#blitz-lobby').addEventListener('click', renderArcadeLobby);
   }
 
